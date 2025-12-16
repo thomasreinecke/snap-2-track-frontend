@@ -1,0 +1,14 @@
+/* src/app.css */
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+    font-family: 'Inter', system-ui, -apple-system, sans-serif;
+}
+
+/* Base styles to ensure consistency */
+body {
+    /* Removed transition-colors duration-200 */
+    @apply bg-white dark:bg-[#212121] text-gray-900 dark:text-gray-100;
+}
