@@ -6,6 +6,8 @@ export type Message = {
     imageUrl?: string;
     timestamp: Date;
     mealLabel?: string;
+    mealId?: string;
+    userRating?: string; // 'up' | 'down' | null
 };
 
 export type DayHistory = {
@@ -31,11 +33,13 @@ export type DayHistory = {
             fiber: number;
         };
         edited?: boolean;
+        user_rating?: string;
+        user_feedback_text?: string;
     }[];
 };
 
 export type AppState = {
-    userId: string | null; // Added User ID here
+    userId: string | null;
     messages: Message[];
     history: DayHistory[];
     currentTransactionId: string | null;
@@ -54,7 +58,6 @@ export const appState = $state<AppState>({
     mobileTab: 'chat'
 });
 
-// Auth Helper
 export function initAuth() {
     const stored = localStorage.getItem('snap_user_id');
     if (stored) {
@@ -107,7 +110,6 @@ export function resetState() {
     appState.isUploading = false;
     appState.viewState = 'landing';
     appState.mobileTab = 'chat';
-    // We do NOT clear userId here usually, unless it's a hard reset
 }
 
 export async function fetchHistory(userId: string, baseUrl: string) {

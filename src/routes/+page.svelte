@@ -73,7 +73,6 @@
         
         const payload = new FormData();
         payload.append('user_id', appState.userId);
-        // Pass current language to backend
         payload.append('language', i18nState.language);
         if (text) payload.append('text', text);
         if (fileList && fileList.length > 0) payload.append('image', fileList[0]);
@@ -89,7 +88,7 @@
                 sender: 'bot',
                 text: result.reply,
                 timestamp: new Date(),
-                mealLabel: result.transaction_id
+                mealLabel: result.transaction_id,
             });
 
             await Promise.all([
@@ -105,23 +104,6 @@
         }
     }
 
-    async function handleExample(imageName: string) {
-        try {
-            setUploading(true);
-            const response = await fetch(`/${imageName}`);
-            const blob = await response.blob();
-            const file = new File([blob], imageName, { type: blob.type });
-            const dt = new DataTransfer();
-            dt.items.add(file);
-            setUploading(false);
-            handleSendMessage("", dt.files);
-        } catch(e) {
-            console.error(e);
-            setUploading(false);
-        }
-    }
-
-    // Triggered by Mobile Profile Panel
     function requestReset() {
         showResetModal = true;
     }
@@ -162,6 +144,7 @@
         finally { isProcessing = false; }
     }
 
+    // Open Modal logic
     function requestEdit(meal: any) {
         mealToEdit = {
             id: meal.id,
@@ -170,20 +153,61 @@
             protein: meal.macros?.protein || 0,
             carbs: meal.macros?.carbs || 0,
             fat: meal.macros?.fat || 0,
-            fiber: meal.macros?.fiber || 0
+            fiber: meal.macros?.fiber || 0,
+            user_rating: meal.user_rating,
+            user_feedback_text: meal.user_feedback_text
         };
+    }
+
+    function handleChatEdit(mealId: string) {
+        for (const day of appState.history) {
+            const found = day.meals.find(m => m.id === mealId);
+            if (found) {
+                requestEdit(found);
+                return;
+            }
+        }
+        console.warn("Meal not found in local history", mealId);
+    }
+
+    // Direct rating from ChatPanel
+    async function handleChatRate(mealId: string, rating: 'up' | 'down') {
+        if (!appState.userId) return;
+        
+        // Optimistic Update: Update ALL messages sharing this mealId
+        // This ensures the Group Meta logic picks up the change immediately
+        appState.messages.forEach(m => {
+            if (m.mealId === mealId) {
+                m.userRating = rating;
+            }
+        });
+
+        try {
+            const res = await fetch(`${API_BASE}/api/meal/${mealId}`, { 
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ user_rating: rating })
+            });
+            if (!res.ok) throw new Error("Rating failed");
+            // Background sync
+            fetchHistory(appState.userId, API_BASE);
+        } catch (e) { console.error(e); }
     }
 
     async function confirmEdit(updatedMeal: any) {
         if (!appState.userId) return;
         isProcessing = true;
+        
         const payload = {
             calories_kcal: parseInt(updatedMeal.calories),
             protein_g: parseInt(updatedMeal.protein),
             carbs_g: parseInt(updatedMeal.carbs),
             fat_g: parseInt(updatedMeal.fat),
-            fiber_g: parseInt(updatedMeal.fiber)
+            fiber_g: parseInt(updatedMeal.fiber),
+            user_rating: updatedMeal.user_rating,
+            user_feedback_text: updatedMeal.user_feedback_text
         };
+        
         try {
             const res = await fetch(`${API_BASE}/api/meal/${updatedMeal.id}`, { 
                 method: 'PUT',
@@ -192,6 +216,14 @@
             });
             if (!res.ok) throw new Error("Update failed");
             await fetchHistory(appState.userId, API_BASE);
+            
+            // Sync rating back to chat messages if it changed in modal
+            appState.messages.forEach(m => {
+                if (m.mealId === updatedMeal.id) {
+                    m.userRating = updatedMeal.user_rating;
+                }
+            });
+
             mealToEdit = null;
         } catch (e) { console.error(e); } 
         finally { isProcessing = false; }
@@ -251,6 +283,8 @@
                 mobileActive={appState.mobileTab === 'chat'}
                 onSend={handleSendMessage}
                 backendEndpoint={API_BASE}
+                onEditRequest={handleChatEdit}
+                onRate={handleChatRate}
             />
 
             <ProfilePanel 

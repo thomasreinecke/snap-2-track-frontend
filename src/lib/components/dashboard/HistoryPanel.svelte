@@ -38,7 +38,6 @@
     </div>
     <div class="px-4 pb-20 md:pb-4 space-y-8 overflow-y-auto h-full pt-4">
         {#if history.length === 0}
-            <!-- Removed text-center and py-10 for left alignment -->
             <div class="text-gray-400 text-sm">{t('noHistory')}</div>
         {/if}
         {#each history as day}
@@ -75,7 +74,7 @@
                                         </span>
                                     {/if}
                                     {#if meal.edited}
-                                        <span class="text-[9px] text-gray-400 uppercase tracking-widest ml-1">Edited</span>
+                                        <span class="text-[9px] text-gray-400 uppercase tracking-widest ml-1">{t('edited')}</span>
                                     {/if}
                                 </div>
                                 <div class="flex gap-1 md:opacity-0 group-hover:opacity-100 transition-opacity">

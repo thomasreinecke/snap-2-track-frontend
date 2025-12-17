@@ -265,7 +265,6 @@ export {};
                                     </div>
                                     <span class="font-bold text-sm text-gray-900 dark:text-gray-100">{msg.sender === 'user' ? 'You' : 'Snap-2-Track'}</span>
                                 </div>
-                                <!-- FIX: Tightened HTML to remove leading whitespace -->
                                 <div class="pl-11 text-[15px] text-gray-800 dark:text-gray-300 leading-relaxed whitespace-pre-wrap">{#if msg.imageUrl}<img src={resolveImageUrl(msg.imageUrl)} alt="Uploaded" onload={scrollToBottom} class="max-w-full md:max-w-md rounded-xl mb-4 border border-gray-200 dark:border-gray-700 shadow-md block bg-gray-100 dark:bg-gray-800 min-h-[200px]" />{/if}{msg.text?.trim()}</div>
                             </div>
                         {/each}
@@ -289,7 +288,8 @@ export {};
     </div>
 
     <!-- Input Area -->
-    <div class="absolute bottom-0 left-0 w-full bg-gradient-to-t from-white via-white to-transparent dark:from-[#212121] dark:via-[#212121] pt-10 pb-6 px-4 z-20 flex justify-center">
+    <!-- FIX: Increased pb-6 to pb-8 to safely clear mobile swipe indicators -->
+    <div class="absolute bottom-0 left-0 w-full bg-gradient-to-t from-white via-white to-transparent dark:from-[#212121] dark:via-[#212121] pt-10 pb-8 px-4 z-20 flex justify-center">
         <div class="w-full flex gap-4 md:gap-6">
             <div class="hidden md:block w-32 flex-shrink-0"></div>
             <div class="flex-1 min-w-0">
@@ -358,14 +358,14 @@ export {};
     </div>
     <div class="px-4 pb-20 md:pb-4 space-y-8 overflow-y-auto h-full pt-4">
         {#if history.length === 0}
-            <div class="text-center py-10 text-gray-400 text-sm">{t('noHistory')}</div>
+            <!-- Removed text-center and py-10 for left alignment -->
+            <div class="text-gray-400 text-sm">{t('noHistory')}</div>
         {/if}
         {#each history as day}
             <div class="space-y-4">
                 <div>
                     <div class="flex justify-between items-end text-sm text-gray-900 dark:text-gray-200 font-bold mb-2">
                         <span>{day.date}</span>
-                        <!-- Updated: Grey Calorie Badge -->
                         <span class="font-mono text-xs text-gray-600 dark:text-gray-400 bg-gray-200 dark:bg-gray-800 px-2 py-0.5 rounded-full">{day.totals.calories} kcal</span>
                     </div>
                     {#if day.totals.calories > 0}
@@ -375,7 +375,6 @@ export {};
                             <div class="bg-red-500" style={`width: ${getMacroPercent(day, 'fat')}%`}></div>
                             <div class="bg-emerald-500" style={`width: ${getMacroPercent(day, 'fiber')}%`}></div>
                         </div>
-                        <!-- Updated: Translated Macros -->
                         <div class="flex justify-between text-[10px] font-medium text-gray-500 dark:text-gray-400 mt-1.5">
                             <span>{getLabel('protein')}: {day.totals.protein}g</span>
                             <span>{getLabel('carbs')}: {day.totals.carbs}g</span>
@@ -406,7 +405,6 @@ export {};
                             </div>
                             <div class="text-xs font-medium text-gray-500 dark:text-gray-400 flex justify-between items-center mt-1">
                                 <span>{meal.time}</span>
-                                <!-- Updated: Grey Calorie Badge -->
                                 <span class="font-mono text-gray-600 dark:text-gray-400 bg-gray-100 dark:bg-gray-800 px-1.5 py-0.5 rounded">{meal.calories} kcal</span>
                             </div>
                         </div>
@@ -504,7 +502,8 @@ export {};
 </script>
 
 <div class="w-full h-full bg-white dark:bg-[#212121] overflow-y-auto">
-    <div class="min-h-full w-full flex flex-col items-center justify-start md:justify-center p-4 pt-8 pb-12 md:p-6 md:pb-40">
+    <!-- FIX: Increased bottom padding (pb-24) to ensure content clears mobile nav bars -->
+    <div class="min-h-full w-full flex flex-col items-center justify-start md:justify-center p-4 pt-8 pb-24 md:p-6 md:pb-40">
         
         <div class="max-w-2xl w-full text-center space-y-6 md:space-y-10 animate-in fade-in zoom-in duration-300">
             
@@ -915,13 +914,14 @@ export async function fetchChat(userId: string, baseUrl: string) {
 
 // src/routes/+layout.server.ts
 import type { LayoutServerLoad } from './$types';
-import { env } from '$env/dynamic/private';
 
 export const load: LayoutServerLoad = async ({ locals }) => {
     return {
         userId: locals.userId,
-        // Pass the env variable to the client, defaulting if missing
-        backendEndpoint: env.BACKEND_ENDPOINT
+        // CLIENT CONFIG:
+        // The browser is told to talk to the Node.js Proxy Route, NOT the Python backend.
+        // This keeps the Python IP and API Key completely hidden from the user.
+        backendEndpoint: '/api/proxy'
     };
 };
 [FILE END] path=src/routes/+layout.server.ts
@@ -1026,7 +1026,8 @@ export const load: LayoutServerLoad = async ({ locals }) => {
     />
 {/if}
 
-<div class="h-screen w-full flex flex-col overflow-hidden bg-white dark:bg-[#212121] text-gray-900 dark:text-gray-100">
+<!-- FIX: h-screen -> h-[100dvh] ensures it fits within the actual mobile viewport (excluding nav bars) -->
+<div class="h-[100dvh] w-full flex flex-col overflow-hidden bg-white dark:bg-[#212121] text-gray-900 dark:text-gray-100">
     <!-- HEADER -->
     <header class="h-16 shrink-0 border-b border-gray-200 dark:border-gray-800 bg-white dark:bg-[#212121] z-50">
         <div class="h-full max-w-[1440px] mx-auto px-4 md:px-8 flex items-center justify-between">
@@ -1117,7 +1118,7 @@ export const load: LayoutServerLoad = async ({ locals }) => {
 <!-- src/routes/+page.svelte -->
 <script lang="ts">
     import { appState, addMessage, setTransactionId, setUploading, fetchHistory, fetchChat, resetState, initAuth } from '$lib/state.svelte';
-    import { t } from '$lib/i18n.svelte';
+    import { t, i18nState } from '$lib/i18n.svelte';
     import type { PageData } from './$types';
     import { onMount } from 'svelte';
     import { Loader2 } from 'lucide-svelte';
@@ -1189,6 +1190,8 @@ export const load: LayoutServerLoad = async ({ locals }) => {
         
         const payload = new FormData();
         payload.append('user_id', appState.userId);
+        // Pass current language to backend
+        payload.append('language', i18nState.language);
         if (text) payload.append('text', text);
         if (fileList && fileList.length > 0) payload.append('image', fileList[0]);
 
@@ -1377,6 +1380,57 @@ export const load: LayoutServerLoad = async ({ locals }) => {
     </div>
 {/if}
 [FILE END] path=src/routes/+page.svelte
+
+[FILE START] path=src/routes/api/proxy/[...path]/+server.ts lang=typescript
+
+// src/routes/api/proxy/[...path]/+server.ts
+import { env } from '$env/dynamic/private';
+import type { RequestHandler } from './$types';
+
+// The Backend URL is now a secret known only to the server
+const BASE_URL = env.BACKEND_ENDPOINT || 'http://localhost:8000';
+const API_KEY = env.API_KEY || '';
+
+// Proxy Handler: Intercepts request -> Adds Key -> Forwards to Internal Backend
+const proxy: RequestHandler = async ({ request, params }) => {
+    const path = params.path;
+    const urlObj = new URL(request.url);
+    
+    // FIX: Do not append '/api/' manually. 
+    // The client already includes 'api/...' in the path, so we just append params.path directly.
+    const targetUrl = `${BASE_URL}/${path}${urlObj.search}`;
+
+    const headers = new Headers(request.headers);
+    headers.delete('host');
+    headers.delete('connection');
+    headers.delete('origin'); 
+    headers.set('X-API-Key', API_KEY);
+
+    try {
+        const response = await fetch(targetUrl, {
+            method: request.method,
+            headers,
+            // @ts-ignore: Node.js fetch requires 'duplex' for streaming bodies
+            duplex: 'half',
+            body: ['GET', 'HEAD'].includes(request.method) ? undefined : request.body
+        });
+
+        return new Response(response.body, {
+            status: response.status,
+            statusText: response.statusText,
+            headers: response.headers
+        });
+    } catch (e) {
+        console.error("❌ Proxy Error - Check BACKEND_ENDPOINT in .env", e);
+        return new Response(JSON.stringify({ error: "Backend unavailable" }), { status: 502 });
+    }
+};
+
+export const GET = proxy;
+export const POST = proxy;
+export const PUT = proxy;
+export const DELETE = proxy;
+[FILE END] path=src/routes/api/proxy/[...path]/+server.ts
 
 [FILE START] path=static/robots.txt lang=text
 

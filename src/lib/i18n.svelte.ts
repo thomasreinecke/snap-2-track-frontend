@@ -26,6 +26,13 @@ const translations = {
         tryExample: "Try these examples",
         uploading: "Analyzing...",
         noHistory: "No history yet",
+        edited: "Edited",
+        // UPDATED TRANSLATION
+        fixAndRate: "Change & Rate", 
+        accuracyFeedback: "Accuracy Feedback",
+        accurate: "Accurate",
+        inaccurate: "Inaccurate",
+        feedbackPlaceholder: "Why was the AI wrong? (e.g. missed the sauce)",
         examples: {
             breakfast: "Classic Breakfast",
             burger: "Burger & Fries",
@@ -56,6 +63,13 @@ const translations = {
         tryExample: "Versuche diese Beispiele",
         uploading: "Analysiere...",
         noHistory: "Noch kein Verlauf",
+        edited: "Bearbeitet",
+        // UPDATED TRANSLATION
+        fixAndRate: "Ändern & Bewerten",
+        accuracyFeedback: "Genauigkeits-Feedback",
+        accurate: "Akkurat",
+        inaccurate: "Ungenau",
+        feedbackPlaceholder: "Warum lag die KI falsch? (z.B. Soße übersehen)",
         examples: {
             breakfast: "Klassisches Frühstück",
             burger: "Burger & Pommes",
