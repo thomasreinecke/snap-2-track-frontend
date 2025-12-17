@@ -143,7 +143,6 @@
                                     </div>
                                     <span class="font-bold text-sm text-gray-900 dark:text-gray-100">{msg.sender === 'user' ? 'You' : 'Snap-2-Track'}</span>
                                 </div>
-                                <!-- FIX: Tightened HTML to remove leading whitespace -->
                                 <div class="pl-11 text-[15px] text-gray-800 dark:text-gray-300 leading-relaxed whitespace-pre-wrap">{#if msg.imageUrl}<img src={resolveImageUrl(msg.imageUrl)} alt="Uploaded" onload={scrollToBottom} class="max-w-full md:max-w-md rounded-xl mb-4 border border-gray-200 dark:border-gray-700 shadow-md block bg-gray-100 dark:bg-gray-800 min-h-[200px]" />{/if}{msg.text?.trim()}</div>
                             </div>
                         {/each}
@@ -167,7 +166,8 @@
     </div>
 
     <!-- Input Area -->
-    <div class="absolute bottom-0 left-0 w-full bg-gradient-to-t from-white via-white to-transparent dark:from-[#212121] dark:via-[#212121] pt-10 pb-6 px-4 z-20 flex justify-center">
+    <!-- FIX: Increased pb-6 to pb-8 to safely clear mobile swipe indicators -->
+    <div class="absolute bottom-0 left-0 w-full bg-gradient-to-t from-white via-white to-transparent dark:from-[#212121] dark:via-[#212121] pt-10 pb-8 px-4 z-20 flex justify-center">
         <div class="w-full flex gap-4 md:gap-6">
             <div class="hidden md:block w-32 flex-shrink-0"></div>
             <div class="flex-1 min-w-0">

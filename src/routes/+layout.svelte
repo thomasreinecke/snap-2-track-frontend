@@ -96,7 +96,8 @@
     />
 {/if}
 
-<div class="h-screen w-full flex flex-col overflow-hidden bg-white dark:bg-[#212121] text-gray-900 dark:text-gray-100">
+<!-- FIX: h-screen -> h-[100dvh] ensures it fits within the actual mobile viewport (excluding nav bars) -->
+<div class="h-[100dvh] w-full flex flex-col overflow-hidden bg-white dark:bg-[#212121] text-gray-900 dark:text-gray-100">
     <!-- HEADER -->
     <header class="h-16 shrink-0 border-b border-gray-200 dark:border-gray-800 bg-white dark:bg-[#212121] z-50">
         <div class="h-full max-w-[1440px] mx-auto px-4 md:px-8 flex items-center justify-between">

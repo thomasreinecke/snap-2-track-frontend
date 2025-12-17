@@ -56,7 +56,8 @@
 </script>
 
 <div class="w-full h-full bg-white dark:bg-[#212121] overflow-y-auto">
-    <div class="min-h-full w-full flex flex-col items-center justify-start md:justify-center p-4 pt-8 pb-12 md:p-6 md:pb-40">
+    <!-- FIX: Increased bottom padding (pb-24) to ensure content clears mobile nav bars -->
+    <div class="min-h-full w-full flex flex-col items-center justify-start md:justify-center p-4 pt-8 pb-24 md:p-6 md:pb-40">
         
         <div class="max-w-2xl w-full text-center space-y-6 md:space-y-10 animate-in fade-in zoom-in duration-300">
             
