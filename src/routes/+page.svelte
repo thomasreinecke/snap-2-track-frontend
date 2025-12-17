@@ -1,7 +1,7 @@
 <!-- src/routes/+page.svelte -->
 <script lang="ts">
     import { appState, addMessage, setTransactionId, setUploading, fetchHistory, fetchChat, resetState, initAuth } from '$lib/state.svelte';
-    import { t } from '$lib/i18n.svelte';
+    import { t, i18nState } from '$lib/i18n.svelte';
     import type { PageData } from './$types';
     import { onMount } from 'svelte';
     import { Loader2 } from 'lucide-svelte';
@@ -73,6 +73,8 @@
         
         const payload = new FormData();
         payload.append('user_id', appState.userId);
+        // Pass current language to backend
+        payload.append('language', i18nState.language);
         if (text) payload.append('text', text);
         if (fileList && fileList.length > 0) payload.append('image', fileList[0]);
 

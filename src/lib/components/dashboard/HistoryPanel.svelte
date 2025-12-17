@@ -38,14 +38,14 @@
     </div>
     <div class="px-4 pb-20 md:pb-4 space-y-8 overflow-y-auto h-full pt-4">
         {#if history.length === 0}
-            <div class="text-center py-10 text-gray-400 text-sm">{t('noHistory')}</div>
+            <!-- Removed text-center and py-10 for left alignment -->
+            <div class="text-gray-400 text-sm">{t('noHistory')}</div>
         {/if}
         {#each history as day}
             <div class="space-y-4">
                 <div>
                     <div class="flex justify-between items-end text-sm text-gray-900 dark:text-gray-200 font-bold mb-2">
                         <span>{day.date}</span>
-                        <!-- Updated: Grey Calorie Badge -->
                         <span class="font-mono text-xs text-gray-600 dark:text-gray-400 bg-gray-200 dark:bg-gray-800 px-2 py-0.5 rounded-full">{day.totals.calories} kcal</span>
                     </div>
                     {#if day.totals.calories > 0}
@@ -55,7 +55,6 @@
                             <div class="bg-red-500" style={`width: ${getMacroPercent(day, 'fat')}%`}></div>
                             <div class="bg-emerald-500" style={`width: ${getMacroPercent(day, 'fiber')}%`}></div>
                         </div>
-                        <!-- Updated: Translated Macros -->
                         <div class="flex justify-between text-[10px] font-medium text-gray-500 dark:text-gray-400 mt-1.5">
                             <span>{getLabel('protein')}: {day.totals.protein}g</span>
                             <span>{getLabel('carbs')}: {day.totals.carbs}g</span>
@@ -86,7 +85,6 @@
                             </div>
                             <div class="text-xs font-medium text-gray-500 dark:text-gray-400 flex justify-between items-center mt-1">
                                 <span>{meal.time}</span>
-                                <!-- Updated: Grey Calorie Badge -->
                                 <span class="font-mono text-gray-600 dark:text-gray-400 bg-gray-100 dark:bg-gray-800 px-1.5 py-0.5 rounded">{meal.calories} kcal</span>
                             </div>
                         </div>

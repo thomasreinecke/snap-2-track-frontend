@@ -1,20 +1,29 @@
 # Dockerfile
 # Stage 1: Build
 FROM node:20-alpine AS builder
+
 WORKDIR /app
-COPY package*.json .
+COPY package.json package-lock.json ./
 RUN npm ci
+
 COPY . .
+# Build SvelteKit (outputs to /app/build)
 RUN npm run build
-RUN npm prune --production
+# Prune dev dependencies
+RUN npm ci --omit=dev
 
-# Stage 2: Run
+# Stage 2: Production Runner
 FROM node:20-alpine
-WORKDIR /app
-COPY --from=builder /app/build build/
-COPY --from=builder /app/node_modules node_modules/
-COPY package.json .
 
+WORKDIR /app
+
+# Copy built artifacts
+COPY --from=builder /app/build ./build
+COPY --from=builder /app/node_modules ./node_modules
+COPY --from=builder /app/package.json ./package.json
+
+# Expose port 3000 (standard for adapter-node)
 EXPOSE 3000
-ENV NODE_ENV=production
-CMD [ "node", "build" ]
+
+# Start the Node server
+CMD ["node", "build"]

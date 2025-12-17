@@ -2,24 +2,10 @@
 
 // src/hooks.server.ts
 import type { Handle } from '@sveltejs/kit';
-import { v4 as uuidv4 } from 'uuid';
 
 export const handle: Handle = async ({ event, resolve }) => {
-    const sessionId = event.cookies.get('snap_session_id');
-
-    if (!sessionId) {
-        const newId = uuidv4();
-        event.cookies.set('snap_session_id', newId, {
-            path: '/',
-            httpOnly: false, // Changed to false so client JS can read if absolutely needed, though we pass via data
-            sameSite: 'lax',
-            maxAge: 60 * 60 * 24 * 365
-        });
-        event.locals.userId = newId;
-    } else {
-        event.locals.userId = sessionId;
-    }
-
+    // We are now handling auth purely client-side via LocalStorage
+    // ensuring no server-side cookie complexity blocks the MVP.
     const response = await resolve(event);
     return response;
 };
@@ -72,45 +58,9 @@ export default {
 
 [FILE START] path=README.md lang=markdown
 
-# sv
+# snap-2-track frontend
 
-Everything you need to build a Svelte project, powered by [`sv`](https://github.com/sveltejs/cli).
-
-## Creating a project
-
-If you're seeing this, you've probably already done this step. Congrats!
-
-```sh
-# create a new project in the current directory
-npx sv create
-
-# create a new project in my-app
-npx sv create my-app
-```
-
-## Developing
-
-Once you've created a project and installed dependencies with `npm install` (or `pnpm install` or `yarn`), start a development server:
-
-```sh
-npm run dev
-
-# or start the server and open the app in a new browser tab
-npm run dev -- --open
-```
-
-## Building
-
-To create a production version of your app:
-
-```sh
-npm run build
-```
-
-You can preview the production build with `npm run preview`.
-
-> To deploy your app, you may need to install an [adapter](https://svelte.dev/docs/kit/adapters) for your target environment.
-
+frontend for IU course DLMIEESUL01 - Start Up Lab
 [FILE END] path=README.md
 
 [FILE START] path=src/app.css lang=css
@@ -126,7 +76,8 @@ You can preview the production build with `npm run preview`.
 
 /* Base styles to ensure consistency */
 body {
-    @apply bg-white dark:bg-[#212121] text-gray-900 dark:text-gray-100 transition-colors duration-200;
+    /* Removed transition-colors duration-200 */
+    @apply bg-white dark:bg-[#212121] text-gray-900 dark:text-gray-100;
 }
 [FILE END] path=src/app.css
 
@@ -167,6 +118,658 @@ export {};
 </html>
 [FILE END] path=src/app.html
 
+[FILE START] path=src/lib/components/dashboard/ChatPanel.svelte lang=svelte
+
+<!-- src/lib/components/dashboard/ChatPanel.svelte -->
+<script lang="ts">
+    import { t } from '$lib/i18n.svelte';
+    import { Upload, ArrowUp, Loader2, User, Utensils } from 'lucide-svelte';
+    import type { Message } from '$lib/state.svelte';
+
+    let { messages, isUploading, onSend, mobileActive, backendEndpoint }: {
+        messages: Message[],
+        isUploading: boolean,
+        onSend: (text: string, files: FileList | null) => void,
+        mobileActive: boolean,
+        backendEndpoint: string
+    } = $props();
+
+    let inputFiles: FileList | null = $state(null);
+    let inputText = $state('');
+    let chatContainer: HTMLDivElement;
+    let previewUrl = $state<string | null>(null);
+    let fileInput: HTMLInputElement; 
+
+    $effect(() => {
+        if (inputFiles && inputFiles.length > 0) {
+            previewUrl = URL.createObjectURL(inputFiles[0]);
+        } else {
+            previewUrl = null;
+        }
+    });
+
+    function scrollToBottom() {
+        if (chatContainer) {
+            chatContainer.scrollTop = chatContainer.scrollHeight;
+        }
+    }
+
+    $effect(() => {
+        if (messages.length && chatContainer) {
+            scrollToBottom();
+            setTimeout(scrollToBottom, 100);
+        }
+    });
+
+    function clearImage() {
+        inputFiles = null;
+        previewUrl = null;
+        if (fileInput) fileInput.value = '';
+    }
+
+    function resolveImageUrl(url: string | undefined) {
+        if (!url) return undefined;
+        if (url.startsWith('blob:')) return url;
+        let fullUrl = url;
+        if (url.startsWith('/')) {
+            const base = backendEndpoint.replace(/\/$/, '');
+            fullUrl = `${base}${url}`;
+        }
+        return `${fullUrl}?t=${Date.now()}`;
+    }
+
+    function groupMessages(messages: Message[]) {
+        const groups: { label?: string; msgs: Message[] }[] = [];
+        if (!messages.length) return groups;
+
+        let currentGroup: { label?: string; msgs: Message[] } = { 
+            label: messages[0].mealLabel, 
+            msgs: [messages[0]] 
+        };
+
+        for (let i = 1; i < messages.length; i++) {
+            const m = messages[i];
+            if (m.mealLabel === currentGroup.label) {
+                currentGroup.msgs.push(m);
+            } else {
+                groups.push(currentGroup);
+                currentGroup = { label: m.mealLabel, msgs: [m] };
+            }
+        }
+        groups.push(currentGroup);
+        return groups;
+    }
+
+    function getBadgeColor(id: string) {
+        const lower = id ? id.toLowerCase() : '';
+        if (lower.includes('breakfast')) return 'bg-orange-100 text-orange-800 dark:bg-orange-900/40 dark:text-orange-200';
+        if (lower.includes('lunch')) return 'bg-blue-100 text-blue-800 dark:bg-blue-900/40 dark:text-blue-200';
+        if (lower.includes('dinner') || lower.includes('diner')) return 'bg-indigo-100 text-indigo-800 dark:bg-indigo-900/40 dark:text-indigo-200';
+        if (lower.includes('snack')) return 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-200';
+        return 'bg-pink-100 text-pink-800 dark:bg-pink-900/40 dark:text-pink-200';
+    }
+
+    function handleSubmit() {
+        if (!inputText && !inputFiles && !isUploading) return;
+        onSend(inputText, inputFiles);
+        inputText = '';
+        clearImage();
+    }
+
+    function handleKeyDown(e: KeyboardEvent) {
+        if (e.key === 'Enter' && !e.shiftKey) {
+            e.preventDefault();
+            handleSubmit();
+        }
+    }
+</script>
+
+<section class={`${mobileActive ? 'flex' : 'hidden'} md:flex flex-1 flex-col relative bg-white dark:bg-[#212121] h-full`}>
+    <!-- Messages Area -->
+    <div bind:this={chatContainer} class="flex-1 overflow-y-auto w-full flex flex-col items-center p-4 md:p-6 pb-6">
+        <div class="w-full space-y-8">
+            {#each groupMessages(messages) as group}
+                <div class="flex w-full gap-4 relative flex-col md:flex-row">
+                    
+                    <!-- Desktop Bracket (Side) -->
+                    <div class="hidden md:flex w-32 flex-shrink-0 flex-col items-end pt-2">
+                        {#if group.label}
+                            <div class="bg-gray-300 dark:bg-gray-600 w-[2px] flex-1 relative rounded-full mr-2"> 
+                                <div class="absolute top-0 right-3 mr-1 whitespace-nowrap">
+                                    <span class={`text-[10px] font-bold px-2 py-1 rounded shadow-sm uppercase tracking-wider ${getBadgeColor(group.label)}`}>
+                                        {group.label}
+                                    </span>
+                                </div>
+                                <div class="absolute top-0 left-0 w-3 h-[2px] bg-gray-300 dark:bg-gray-600 rounded-r-full"></div>
+                                <div class="absolute bottom-0 left-0 w-3 h-[2px] bg-gray-300 dark:bg-gray-600 rounded-r-full"></div>
+                            </div>
+                        {/if}
+                    </div>
+
+                    <!-- Mobile Header (Top of bracket) -->
+                    {#if group.label}
+                        <div class="md:hidden flex items-center gap-2 px-2 mt-4">
+                            <span class={`text-[10px] font-bold px-2 py-1 rounded shadow-sm uppercase tracking-wider ${getBadgeColor(group.label)}`}>
+                                {group.label}
+                            </span>
+                            <div class="h-[1px] flex-1 bg-gray-200 dark:bg-gray-700"></div>
+                        </div>
+                    {/if}
+
+                    <div class="flex-1 flex flex-col gap-6 py-1 min-w-0">
+                        {#each group.msgs as msg (msg.id)}
+                            <div class="flex w-full flex-col gap-2 animate-in fade-in slide-in-from-right-4 duration-300 px-2 md:px-0">
+                                <div class="flex items-center gap-3">
+                                    <div class={`w-8 h-8 rounded-lg flex items-center justify-center shadow-sm flex-shrink-0 ${msg.sender === 'user' ? 'bg-gray-100 dark:bg-gray-700' : 'bg-green-600'}`}>
+                                        {#if msg.sender === 'user'} <User size={16} class="text-gray-600 dark:text-gray-300"/> {:else} <Utensils size={16} class="text-white"/> {/if}
+                                    </div>
+                                    <span class="font-bold text-sm text-gray-900 dark:text-gray-100">{msg.sender === 'user' ? 'You' : 'Snap-2-Track'}</span>
+                                </div>
+                                <!-- FIX: Tightened HTML to remove leading whitespace -->
+                                <div class="pl-11 text-[15px] text-gray-800 dark:text-gray-300 leading-relaxed whitespace-pre-wrap">{#if msg.imageUrl}<img src={resolveImageUrl(msg.imageUrl)} alt="Uploaded" onload={scrollToBottom} class="max-w-full md:max-w-md rounded-xl mb-4 border border-gray-200 dark:border-gray-700 shadow-md block bg-gray-100 dark:bg-gray-800 min-h-[200px]" />{/if}{msg.text?.trim()}</div>
+                            </div>
+                        {/each}
+                    </div>
+                </div>
+            {/each}
+
+            {#if isUploading}
+                <div class="pl-4 md:pl-[9.5rem] flex items-center gap-3 pt-2">
+                    <div class="relative flex h-3 w-3">
+                        <span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-gray-400 opacity-75"></span>
+                        <span class="relative inline-flex rounded-full h-3 w-3 bg-gray-400"></span>
+                    </div>
+                    <span class="text-sm text-gray-400 dark:text-gray-500 font-medium">{t('uploading')}</span>
+                </div>
+            {/if}
+
+            <!-- Spacer for scrolling -->
+            <div class="h-36 w-full shrink-0"></div>
+        </div>
+    </div>
+
+    <!-- Input Area -->
+    <div class="absolute bottom-0 left-0 w-full bg-gradient-to-t from-white via-white to-transparent dark:from-[#212121] dark:via-[#212121] pt-10 pb-6 px-4 z-20 flex justify-center">
+        <div class="w-full flex gap-4 md:gap-6">
+            <div class="hidden md:block w-32 flex-shrink-0"></div>
+            <div class="flex-1 min-w-0">
+                <div class="bg-gray-50 dark:bg-[#2f2f2f] rounded-[26px] shadow-sm border border-gray-200 dark:border-gray-700 p-2 flex flex-col gap-2 focus-within:ring-2 focus-within:ring-blue-500/20">
+                    {#if previewUrl}
+                        <div class="relative w-16 h-16 bg-gray-100 dark:bg-black/20 rounded-xl overflow-hidden ml-2 mt-2">
+                            <img src={previewUrl} alt="Preview" class="w-full h-full object-cover" />
+                            <button onclick={clearImage} class="absolute top-0 right-0 bg-black/50 text-white p-0.5 rounded-bl hover:bg-red-500"><Loader2 class="w-3 h-3" /></button>
+                        </div>
+                    {/if}
+                    <div class="flex items-center pl-2 pr-2">
+                        <label class="cursor-pointer text-gray-400 hover:text-gray-600 dark:hover:text-gray-200 p-2 rounded-full hover:bg-gray-200 dark:hover:bg-gray-700">
+                            <input bind:this={fileInput} type="file" accept="image/*" class="hidden" bind:files={inputFiles} />
+                            <Upload size={20} />
+                        </label>
+                        <input type="text" bind:value={inputText} onkeydown={handleKeyDown} placeholder={t('placeholder')} class="flex-1 bg-transparent border-none outline-none text-base text-gray-900 dark:text-white placeholder-gray-500 h-10 mx-2"/>
+                        <button onclick={handleSubmit} disabled={!inputText && !previewUrl} class="bg-gray-900 dark:bg-white text-white dark:text-black p-2 rounded-full hover:opacity-90 disabled:opacity-30"><ArrowUp size={20} /></button>
+                    </div>
+                </div>
+                <div class="text-center mt-2 text-xs text-gray-400 dark:text-gray-500 select-none">{t('subtitle')}</div>
+            </div>
+        </div>
+    </div>
+</section>
+[FILE END] path=src/lib/components/dashboard/ChatPanel.svelte
+
+[FILE START] path=src/lib/components/dashboard/HistoryPanel.svelte lang=svelte
+
+<!-- src/lib/components/dashboard/HistoryPanel.svelte -->
+<script lang="ts">
+    import { t } from '$lib/i18n.svelte';
+    import { Pencil, Trash2 } from 'lucide-svelte';
+    import type { DayHistory } from '$lib/state.svelte';
+
+    let { history, onEdit, onDelete, mobileActive }: { 
+        history: DayHistory[], 
+        onEdit: (meal: any) => void, 
+        onDelete: (id: string) => void,
+        mobileActive: boolean
+    } = $props();
+
+    function getMacroPercent(day: any, macroKey: string) {
+        const total = day.totals.protein + day.totals.carbs + day.totals.fat + day.totals.fiber;
+        if (total === 0) return 0;
+        return (day.totals[macroKey] / total) * 100;
+    }
+
+    function getBadgeColor(id: string) {
+        const lower = id ? id.toLowerCase() : '';
+        if (lower.includes('breakfast')) return 'bg-orange-100 text-orange-800 dark:bg-orange-900/40 dark:text-orange-200';
+        if (lower.includes('lunch')) return 'bg-blue-100 text-blue-800 dark:bg-blue-900/40 dark:text-blue-200';
+        if (lower.includes('dinner') || lower.includes('diner')) return 'bg-indigo-100 text-indigo-800 dark:bg-indigo-900/40 dark:text-indigo-200';
+        if (lower.includes('snack')) return 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-200';
+        return 'bg-pink-100 text-pink-800 dark:bg-pink-900/40 dark:text-pink-200';
+    }
+
+    // Helper to get clean label from i18n (removes unit suffix like " (g)")
+    function getLabel(key: string) {
+        return t(key).split(' (')[0];
+    }
+</script>
+
+<aside class={`${mobileActive ? 'flex' : 'hidden'} md:flex flex-col w-full md:w-[360px] flex-shrink-0 bg-gray-50/80 dark:bg-[#171717]/80 backdrop-blur-sm md:rounded-2xl overflow-hidden transition-colors duration-200 absolute md:relative z-10 h-full`}>
+    <div class="p-5 sticky top-0 bg-gray-50/90 dark:bg-[#171717]/90 backdrop-blur z-10 flex justify-between items-center border-b border-gray-200/50 dark:border-gray-800/50">
+        <h2 class="text-xs font-bold text-gray-500 uppercase tracking-widest">{t('history')}</h2>
+    </div>
+    <div class="px-4 pb-20 md:pb-4 space-y-8 overflow-y-auto h-full pt-4">
+        {#if history.length === 0}
+            <div class="text-center py-10 text-gray-400 text-sm">{t('noHistory')}</div>
+        {/if}
+        {#each history as day}
+            <div class="space-y-4">
+                <div>
+                    <div class="flex justify-between items-end text-sm text-gray-900 dark:text-gray-200 font-bold mb-2">
+                        <span>{day.date}</span>
+                        <!-- Updated: Grey Calorie Badge -->
+                        <span class="font-mono text-xs text-gray-600 dark:text-gray-400 bg-gray-200 dark:bg-gray-800 px-2 py-0.5 rounded-full">{day.totals.calories} kcal</span>
+                    </div>
+                    {#if day.totals.calories > 0}
+                        <div class="flex h-1.5 w-full bg-gray-200 dark:bg-gray-800 rounded-full overflow-hidden">
+                            <div class="bg-blue-500" style={`width: ${getMacroPercent(day, 'protein')}%`}></div>
+                            <div class="bg-yellow-500" style={`width: ${getMacroPercent(day, 'carbs')}%`}></div>
+                            <div class="bg-red-500" style={`width: ${getMacroPercent(day, 'fat')}%`}></div>
+                            <div class="bg-emerald-500" style={`width: ${getMacroPercent(day, 'fiber')}%`}></div>
+                        </div>
+                        <!-- Updated: Translated Macros -->
+                        <div class="flex justify-between text-[10px] font-medium text-gray-500 dark:text-gray-400 mt-1.5">
+                            <span>{getLabel('protein')}: {day.totals.protein}g</span>
+                            <span>{getLabel('carbs')}: {day.totals.carbs}g</span>
+                            <span>{getLabel('fat')}: {day.totals.fat}g</span>
+                            <span class="text-emerald-600 dark:text-emerald-400">{getLabel('fiber')}: {day.totals.fiber || 0}g</span>
+                        </div>
+                    {/if}
+                </div>
+                <div class="space-y-3">
+                    {#each day.meals as meal}
+                        <div class="group relative flex flex-col p-4 rounded-xl bg-white dark:bg-[#202020] border border-gray-100 dark:border-gray-700/50 shadow-sm hover:shadow-md hover:border-gray-300 dark:hover:border-gray-600 transition-all cursor-default">
+                            <div class="flex justify-between items-start mb-2">
+                                <div class="flex-1 min-w-0 pr-2">
+                                    <h4 class="text-sm font-bold text-gray-900 dark:text-white line-clamp-1 mb-1" title={meal.name}>{meal.name}</h4>
+                                    {#if meal.friendly_id}
+                                        <span class={`inline-block text-[9px] px-1.5 py-0.5 rounded ${getBadgeColor(meal.friendly_id)} font-bold uppercase tracking-wider`}>
+                                            {meal.friendly_id}
+                                        </span>
+                                    {/if}
+                                    {#if meal.edited}
+                                        <span class="text-[9px] text-gray-400 uppercase tracking-widest ml-1">Edited</span>
+                                    {/if}
+                                </div>
+                                <div class="flex gap-1 md:opacity-0 group-hover:opacity-100 transition-opacity">
+                                    <button onclick={() => onEdit(meal)} class="text-gray-400 hover:text-blue-500 p-1.5 hover:bg-gray-100 dark:hover:bg-gray-700 rounded-md transition-colors" title="Edit"><Pencil size={14} /></button>
+                                    <button onclick={() => onDelete(meal.id)} class="text-gray-400 hover:text-red-500 p-1.5 hover:bg-gray-100 dark:hover:bg-gray-700 rounded-md transition-colors" title="Delete"><Trash2 size={14} /></button>
+                                </div>
+                            </div>
+                            <div class="text-xs font-medium text-gray-500 dark:text-gray-400 flex justify-between items-center mt-1">
+                                <span>{meal.time}</span>
+                                <!-- Updated: Grey Calorie Badge -->
+                                <span class="font-mono text-gray-600 dark:text-gray-400 bg-gray-100 dark:bg-gray-800 px-1.5 py-0.5 rounded">{meal.calories} kcal</span>
+                            </div>
+                        </div>
+                    {/each}
+                </div>
+            </div>
+        {/each}
+    </div>
+</aside>
+[FILE END] path=src/lib/components/dashboard/HistoryPanel.svelte
+
+[FILE START] path=src/lib/components/dashboard/ProfilePanel.svelte lang=svelte
+
+<!-- src/lib/components/dashboard/ProfilePanel.svelte -->
+<script lang="ts">
+    import { t } from '$lib/i18n.svelte';
+    import { User, Trash2 } from 'lucide-svelte';
+
+    let { userId, onReset, mobileActive }: { userId: string, onReset: () => void, mobileActive: boolean } = $props();
+</script>
+
+<section class={`${mobileActive ? 'flex' : 'hidden'} md:hidden w-full h-full bg-white dark:bg-[#212121] flex-col p-6 space-y-6`}>
+    <div class="text-center space-y-2">
+        <div class="w-20 h-20 bg-gray-100 dark:bg-gray-800 rounded-full flex items-center justify-center mx-auto text-gray-500">
+            <User size={40} />
+        </div>
+        <h2 class="text-xl font-bold text-gray-900 dark:text-white">{t('profile')}</h2>
+        <p class="text-xs font-mono text-gray-500 break-all">{userId}</p>
+    </div>
+    <div class="space-y-3">
+        <button onclick={onReset} class="w-full p-4 rounded-xl bg-red-50 dark:bg-red-900/20 text-red-600 font-medium flex items-center justify-center gap-2">
+            <Trash2 size={18} /> {t('resetUser')}
+        </button>
+    </div>
+</section>
+[FILE END] path=src/lib/components/dashboard/ProfilePanel.svelte
+
+[FILE START] path=src/lib/components/landing/LandingView.svelte lang=svelte
+
+<!-- src/lib/components/landing/LandingView.svelte -->
+<script lang="ts">
+    import { Utensils, Upload, Loader2, ArrowUp } from 'lucide-svelte';
+    import { t } from '$lib/i18n.svelte';
+
+    let { onSend }: { onSend: (text: string, files: FileList | null) => void } = $props();
+
+    let inputFiles: FileList | null = $state(null);
+    let inputText = $state('');
+    let previewUrl = $state<string | null>(null);
+    let fileInput: HTMLInputElement;
+
+    $effect(() => {
+        if (inputFiles && inputFiles.length > 0) {
+            previewUrl = URL.createObjectURL(inputFiles[0]);
+        } else {
+            previewUrl = null;
+        }
+    });
+
+    function clearImage() {
+        inputFiles = null;
+        previewUrl = null;
+        if (fileInput) fileInput.value = '';
+    }
+
+    function handleSubmit() {
+        if (!inputText && !inputFiles) return;
+        onSend(inputText, inputFiles);
+        // Reset local state (though view will likely unmount)
+        inputText = '';
+        clearImage();
+    }
+
+    function handleKeyDown(e: KeyboardEvent) {
+        if (e.key === 'Enter' && !e.shiftKey) {
+            e.preventDefault();
+            handleSubmit();
+        }
+    }
+
+    async function usePictureExample(imageName: string) {
+        try {
+            const response = await fetch(`/${imageName}`);
+            const blob = await response.blob();
+            const file = new File([blob], imageName, { type: blob.type });
+            
+            const dt = new DataTransfer();
+            dt.items.add(file);
+            // Trigger send immediately for examples
+            onSend("", dt.files);
+        } catch (e) {
+            console.error("Failed to load example", e);
+        }
+    }
+</script>
+
+<div class="w-full h-full bg-white dark:bg-[#212121] overflow-y-auto">
+    <div class="min-h-full w-full flex flex-col items-center justify-start md:justify-center p-4 pt-8 pb-12 md:p-6 md:pb-40">
+        
+        <div class="max-w-2xl w-full text-center space-y-6 md:space-y-10 animate-in fade-in zoom-in duration-300">
+            
+            <!-- Branding -->
+            <div class="flex flex-col items-center gap-3 md:gap-4">
+                <h1 class="text-2xl md:text-4xl font-bold tracking-tight text-gray-900 dark:text-white px-4">{t('slogan')}</h1>
+            </div>
+
+            <!-- Input Box -->
+            <div class="relative w-full max-w-xl mx-auto">
+                <div class="bg-gray-50 dark:bg-[#2f2f2f] rounded-3xl shadow-sm border border-gray-200 dark:border-gray-700 p-2 flex flex-col gap-2 focus-within:ring-2 focus-within:ring-blue-500/20">
+                    {#if previewUrl}
+                        <div class="relative w-full h-32 bg-gray-100 dark:bg-black/20 rounded-xl overflow-hidden mb-2">
+                            <img src={previewUrl} alt="Preview" class="w-full h-full object-contain" />
+                            <button onclick={clearImage} class="absolute top-2 right-2 bg-black/50 text-white p-1 rounded-full hover:bg-red-500 transition"><Loader2 class="w-4 h-4" /></button>
+                        </div>
+                    {/if}
+                    <div class="flex items-center pl-2 pr-2">
+                        <label class="cursor-pointer text-gray-400 hover:text-gray-600 dark:hover:text-gray-200 p-2 rounded-full hover:bg-gray-200 dark:hover:bg-gray-700">
+                            <!-- Bound to fileInput variable -->
+                            <input bind:this={fileInput} type="file" accept="image/*" class="hidden" bind:files={inputFiles} />
+                            <Upload size={20} />
+                        </label>
+                        <input type="text" bind:value={inputText} onkeydown={handleKeyDown} placeholder={t('placeholder')} class="flex-1 bg-transparent border-none outline-none text-base text-gray-900 dark:text-white placeholder-gray-500 h-10 mx-2"/>
+                        <button onclick={handleSubmit} disabled={!inputText && !previewUrl} class="bg-gray-900 dark:bg-white text-white dark:text-black p-2 rounded-full hover:opacity-90 disabled:opacity-30"><ArrowUp size={20} /></button>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Example Cards -->
+            <div class="flex flex-col items-center w-full">
+                <p class="text-sm text-gray-500 mb-4 font-medium uppercase tracking-wide">{t('tryExample')}</p>
+                <div class="grid grid-cols-1 sm:grid-cols-3 gap-4 w-full">
+                    <!-- Card 1 -->
+                    <button onclick={() => usePictureExample('breakfast.jpg')} class="group relative flex flex-col items-center bg-gray-50 dark:bg-[#2f2f2f] rounded-2xl p-2 hover:ring-2 hover:ring-blue-500/50 overflow-hidden text-left">
+                        <div class="w-full h-32 rounded-xl overflow-hidden mb-3">
+                            <img src="/breakfast.jpg" alt="Breakfast" class="w-full h-full object-cover" />
+                        </div>
+                        <span class="text-sm font-medium text-gray-700 dark:text-gray-200 px-2 pb-1">{t('examples', 'breakfast')}</span>
+                    </button>
+                    <!-- Card 2 -->
+                    <button onclick={() => usePictureExample('burger.jpg')} class="group relative flex flex-col items-center bg-gray-50 dark:bg-[#2f2f2f] rounded-2xl p-2 hover:ring-2 hover:ring-blue-500/50 overflow-hidden text-left">
+                        <div class="w-full h-32 rounded-xl overflow-hidden mb-3">
+                            <img src="/burger.jpg" alt="Burger" class="w-full h-full object-cover" />
+                        </div>
+                        <span class="text-sm font-medium text-gray-700 dark:text-gray-200 px-2 pb-1">{t('examples', 'burger')}</span>
+                    </button>
+                    <!-- Card 3 -->
+                    <button onclick={() => usePictureExample('pasta.jpg')} class="group relative flex flex-col items-center bg-gray-50 dark:bg-[#2f2f2f] rounded-2xl p-2 hover:ring-2 hover:ring-blue-500/50 overflow-hidden text-left">
+                        <div class="w-full h-32 rounded-xl overflow-hidden mb-3">
+                            <img src="/pasta.jpg" alt="Pasta" class="w-full h-full object-cover" />
+                        </div>
+                        <span class="text-sm font-medium text-gray-700 dark:text-gray-200 px-2 pb-1">{t('examples', 'pasta')}</span>
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+[FILE END] path=src/lib/components/landing/LandingView.svelte
+
+[FILE START] path=src/lib/components/modals/DeleteModal.svelte lang=svelte
+
+<!-- src/lib/components/modals/DeleteModal.svelte -->
+<script lang="ts">
+    import { AlertTriangle, Loader2 } from 'lucide-svelte';
+    import { t } from '$lib/i18n.svelte';
+
+    let { onClose, onConfirm, isProcessing }: { onClose: () => void, onConfirm: () => void, isProcessing: boolean } = $props();
+</script>
+
+<div class="fixed inset-0 z-[100] flex items-center justify-center p-4 animate-in fade-in duration-200">
+    <div class="absolute inset-0 bg-black/60 backdrop-blur-sm" onclick={onClose} role="button" tabindex="0" onkeydown={e => e.key === 'Escape' && onClose()}></div>
+    <div class="relative bg-white dark:bg-[#1e1e1e] rounded-2xl shadow-2xl max-w-sm w-full overflow-hidden border border-gray-200 dark:border-gray-700 flex flex-col scale-100 animate-in zoom-in-95 duration-200">
+        <div class="p-6 flex flex-col items-center text-center gap-4">
+            <div class="w-12 h-12 rounded-full bg-red-100 dark:bg-red-900/30 flex items-center justify-center text-red-600 dark:text-red-500"><AlertTriangle size={24} /></div>
+            <div>
+                <h3 class="text-lg font-bold text-gray-900 dark:text-white">{t('deleteMeal')}</h3>
+                <p class="text-sm text-gray-500 dark:text-gray-400 mt-2">{t('deleteConfirm')}</p>
+            </div>
+        </div>
+        <div class="flex border-t border-gray-100 dark:border-gray-700 bg-gray-50 dark:bg-[#252525]">
+            <button onclick={onClose} class="flex-1 px-4 py-4 text-sm font-medium text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-[#2f2f2f] transition-colors" disabled={isProcessing}>{t('cancel')}</button>
+            <div class="w-[1px] bg-gray-100 dark:bg-gray-700"></div>
+            <button onclick={onConfirm} class="flex-1 px-4 py-4 text-sm font-bold text-red-600 hover:bg-red-50 dark:hover:bg-red-900/20 transition-colors flex justify-center items-center gap-2" disabled={isProcessing}>
+                {#if isProcessing} <Loader2 size={16} class="animate-spin" /> {/if} {t('delete')}
+            </button>
+        </div>
+    </div>
+</div>
+[FILE END] path=src/lib/components/modals/DeleteModal.svelte
+
+[FILE START] path=src/lib/components/modals/EditModal.svelte lang=svelte
+
+<!-- src/lib/components/modals/EditModal.svelte -->
+<script lang="ts">
+    import { Loader2 } from 'lucide-svelte';
+    import { t } from '$lib/i18n.svelte';
+
+    // meal is passed as a binding or just initial value. Since we want to edit, we can use a local state initialized from props.
+    let { meal, onClose, onSave, isProcessing }: { meal: any, onClose: () => void, onSave: (updatedMeal: any) => void, isProcessing: boolean } = $props();
+
+    let editState = $state({ ...meal });
+</script>
+
+<div class="fixed inset-0 z-[100] flex items-center justify-center p-4 animate-in fade-in duration-200">
+    <div class="absolute inset-0 bg-black/60 backdrop-blur-sm" onclick={onClose} role="button" tabindex="0" onkeydown={e => e.key === 'Escape' && onClose()}></div>
+    <div class="relative bg-white dark:bg-[#1e1e1e] rounded-2xl shadow-2xl max-w-sm w-full overflow-hidden border border-gray-200 dark:border-gray-700 flex flex-col scale-100 animate-in zoom-in-95 duration-200">
+        <div class="p-6">
+            <h3 class="text-lg font-bold text-gray-900 dark:text-white mb-4">{t('editNutrition')}</h3>
+            <div class="space-y-3">
+                <div>
+                    <label class="text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wide">{t('calories')}</label>
+                    <input type="number" bind:value={editState.calories} class="w-full bg-gray-50 dark:bg-[#252525] border border-gray-200 dark:border-gray-600 rounded-lg p-2 text-sm font-mono text-gray-900 dark:text-white focus:ring-2 focus:ring-blue-500 outline-none" />
+                </div>
+                <div class="grid grid-cols-2 gap-3">
+                    <div>
+                        <label class="text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wide">{t('protein')}</label>
+                        <input type="number" bind:value={editState.protein} class="w-full bg-gray-50 dark:bg-[#252525] border border-gray-200 dark:border-gray-600 rounded-lg p-2 text-sm font-mono text-gray-900 dark:text-white focus:ring-2 focus:ring-blue-500 outline-none" />
+                    </div>
+                    <div>
+                        <label class="text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wide">{t('carbs')}</label>
+                        <input type="number" bind:value={editState.carbs} class="w-full bg-gray-50 dark:bg-[#252525] border border-gray-200 dark:border-gray-600 rounded-lg p-2 text-sm font-mono text-gray-900 dark:text-white focus:ring-2 focus:ring-blue-500 outline-none" />
+                    </div>
+                    <div>
+                        <label class="text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wide">{t('fat')}</label>
+                        <input type="number" bind:value={editState.fat} class="w-full bg-gray-50 dark:bg-[#252525] border border-gray-200 dark:border-gray-600 rounded-lg p-2 text-sm font-mono text-gray-900 dark:text-white focus:ring-2 focus:ring-blue-500 outline-none" />
+                    </div>
+                    <div>
+                        <label class="text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wide">{t('fiber')}</label>
+                        <input type="number" bind:value={editState.fiber} class="w-full bg-gray-50 dark:bg-[#252525] border border-gray-200 dark:border-gray-600 rounded-lg p-2 text-sm font-mono text-gray-900 dark:text-white focus:ring-2 focus:ring-blue-500 outline-none" />
+                    </div>
+                </div>
+            </div>
+        </div>
+        <div class="flex border-t border-gray-100 dark:border-gray-700 bg-gray-50 dark:bg-[#252525]">
+            <button onclick={onClose} class="flex-1 px-4 py-4 text-sm font-medium text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-[#2f2f2f] transition-colors" disabled={isProcessing}>{t('cancel')}</button>
+            <div class="w-[1px] bg-gray-100 dark:bg-gray-700"></div>
+            <button onclick={() => onSave(editState)} class="flex-1 px-4 py-4 text-sm font-bold text-blue-600 hover:bg-blue-50 dark:hover:bg-blue-900/20 transition-colors flex justify-center items-center gap-2" disabled={isProcessing}>
+                {#if isProcessing} <Loader2 size={16} class="animate-spin" /> {/if} {t('save')}
+            </button>
+        </div>
+    </div>
+</div>
+[FILE END] path=src/lib/components/modals/EditModal.svelte
+
+[FILE START] path=src/lib/components/modals/ResetModal.svelte lang=svelte
+
+<!-- src/lib/components/modals/ResetModal.svelte -->
+<script lang="ts">
+    import { AlertTriangle, Loader2 } from 'lucide-svelte';
+    import { t } from '$lib/i18n.svelte';
+
+    let { onClose, onConfirm, isProcessing }: { onClose: () => void, onConfirm: () => void, isProcessing: boolean } = $props();
+</script>
+
+<div class="fixed inset-0 z-[100] flex items-center justify-center p-4 animate-in fade-in duration-200">
+    <div class="absolute inset-0 bg-black/60 backdrop-blur-sm" onclick={onClose} role="button" tabindex="0" onkeydown={e => e.key === 'Escape' && onClose()}></div>
+    <div class="relative bg-white dark:bg-[#1e1e1e] rounded-2xl shadow-2xl max-w-sm w-full overflow-hidden border border-gray-200 dark:border-gray-700 flex flex-col scale-100 animate-in zoom-in-95 duration-200">
+        <div class="p-6 flex flex-col items-center text-center gap-4">
+            <div class="w-12 h-12 rounded-full bg-red-100 dark:bg-red-900/30 flex items-center justify-center text-red-600 dark:text-red-500"><AlertTriangle size={24} /></div>
+            <div>
+                <h3 class="text-lg font-bold text-gray-900 dark:text-white">{t('resetUser')}</h3>
+                <!-- Updated to use translation key -->
+                <p class="text-sm text-gray-500 dark:text-gray-400 mt-2">{t('resetConfirm')}</p>
+            </div>
+        </div>
+        <div class="flex border-t border-gray-100 dark:border-gray-700 bg-gray-50 dark:bg-[#252525]">
+            <button onclick={onClose} class="flex-1 px-4 py-4 text-sm font-medium text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-[#2f2f2f] transition-colors" disabled={isProcessing}>{t('cancel')}</button>
+            <div class="w-[1px] bg-gray-100 dark:bg-gray-700"></div>
+            <button onclick={onConfirm} class="flex-1 px-4 py-4 text-sm font-bold text-red-600 hover:bg-red-50 dark:hover:bg-red-900/20 transition-colors flex justify-center items-center gap-2" disabled={isProcessing}>
+                {#if isProcessing} <Loader2 size={16} class="animate-spin" /> {/if} {t('delete')}
+            </button>
+        </div>
+    </div>
+</div>
+[FILE END] path=src/lib/components/modals/ResetModal.svelte
+
+[FILE START] path=src/lib/i18n.svelte.ts lang=typescript
+
+// src/lib/i18n.svelte.ts
+export type Language = 'en' | 'de';
+
+const translations = {
+    en: {
+        slogan: "Nutrition Tracking Without Tracking",
+        subtitle: "Snap-2-Track can make mistakes. Check important info.",
+        placeholder: "Message...",
+        history: "History",
+        chat: "Chat",
+        profile: "Profile",
+        settings: "Settings",
+        resetUser: "Reset Data",
+        deleteMeal: "Delete this meal?",
+        deleteConfirm: "This will permanently remove the meal entry and chat history.",
+        resetConfirm: "All your history and chats will be permanently deleted. This cannot be undone.",
+        cancel: "Cancel",
+        delete: "Delete",
+        save: "Save",
+        editNutrition: "Edit Nutrition",
+        calories: "Calories (kcal)",
+        protein: "Protein",
+        carbs: "Carbs",
+        fat: "Fat",
+        fiber: "Fiber",
+        tryExample: "Try these examples",
+        uploading: "Analyzing...",
+        noHistory: "No history yet",
+        examples: {
+            breakfast: "Classic Breakfast",
+            burger: "Burger & Fries",
+            pasta: "Mediterranean Pasta"
+        }
+    },
+    de: {
+        slogan: "Ernährungstracking ohne Tracking",
+        subtitle: "Snap-2-Track kann Fehler machen. Überprüfe wichtige Infos.",
+        placeholder: "Nachricht...",
+        history: "Verlauf",
+        chat: "Chat",
+        profile: "Profil",
+        settings: "Einstellungen",
+        resetUser: "Daten zurücksetzen",
+        deleteMeal: "Mahlzeit löschen?",
+        deleteConfirm: "Dies löscht den Eintrag und den Chatverlauf dauerhaft.",
+        resetConfirm: "Alle Verläufe und Chats werden dauerhaft gelöscht. Dies kann nicht rückgängig gemacht werden.",
+        cancel: "Abbrechen",
+        delete: "Löschen",
+        save: "Speichern",
+        editNutrition: "Nährwerte bearbeiten",
+        calories: "Kalorien (kcal)",
+        protein: "Protein",
+        carbs: "Kohlenhydrate",
+        fat: "Fett",
+        fiber: "Ballaststoffe",
+        tryExample: "Versuche diese Beispiele",
+        uploading: "Analysiere...",
+        noHistory: "Noch kein Verlauf",
+        examples: {
+            breakfast: "Klassisches Frühstück",
+            burger: "Burger & Pommes",
+            pasta: "Pasta Mediterran"
+        }
+    }
+};
+
+export const i18nState = $state({
+    language: 'en' as Language
+});
+
+export function t(key: keyof typeof translations['en'] | string, nested?: string) {
+    const dict = translations[i18nState.language];
+    if (nested && dict.examples) {
+        // @ts-ignore
+        return dict.examples[nested] || nested;
+    }
+    // @ts-ignore
+    return dict[key] || key;
+}
+
+export function setLanguage(lang: Language) {
+    i18nState.language = lang;
+}
+[FILE END] path=src/lib/i18n.svelte.ts
+
 [FILE START] path=src/lib/index.ts lang=typescript
 
 // place files you want to import through the `$lib` alias in this folder.
@@ -182,7 +785,7 @@ export type Message = {
     text?: string;
     imageUrl?: string;
     timestamp: Date;
-    mealLabel?: string; // New field for grouping
+    mealLabel?: string;
 };
 
 export type DayHistory = {
@@ -201,28 +804,52 @@ export type DayHistory = {
         calories: number;
         image_url?: string;
         friendly_id?: string;
+        macros?: {
+            protein: number;
+            carbs: number;
+            fat: number;
+            fiber: number;
+        };
+        edited?: boolean;
     }[];
 };
 
 export type AppState = {
+    userId: string | null; // Added User ID here
     messages: Message[];
     history: DayHistory[];
     currentTransactionId: string | null;
     isUploading: boolean;
-    viewState: 'landing' | 'dashboard';
+    viewState: 'initializing' | 'landing' | 'dashboard';
+    mobileTab: 'history' | 'chat' | 'profile';
 };
 
 export const appState = $state<AppState>({
+    userId: null,
     messages: [],
     history: [],
     currentTransactionId: null,
     isUploading: false,
-    viewState: 'landing'
+    viewState: 'initializing',
+    mobileTab: 'chat'
 });
+
+// Auth Helper
+export function initAuth() {
+    const stored = localStorage.getItem('snap_user_id');
+    if (stored) {
+        appState.userId = stored;
+    } else {
+        const newId = crypto.randomUUID();
+        localStorage.setItem('snap_user_id', newId);
+        appState.userId = newId;
+    }
+    return appState.userId;
+}
 
 export function addMessage(msg: Message) {
     appState.messages.push(msg);
-    if (appState.viewState === 'landing') {
+    if (appState.viewState !== 'dashboard') {
         appState.viewState = 'dashboard';
     }
 }
@@ -237,7 +864,7 @@ export function setUploading(status: boolean) {
 
 export function setHistory(data: DayHistory[]) {
     appState.history = data;
-    if (data.length > 0 && appState.messages.length > 0 && appState.viewState === 'landing') {
+    if (data.length > 0 && appState.viewState !== 'dashboard') {
         appState.viewState = 'dashboard';
     }
 }
@@ -248,7 +875,7 @@ export function setMessages(msgs: any[]) {
         timestamp: new Date(m.timestamp)
     }));
     
-    if (appState.messages.length > 0) {
+    if (appState.messages.length > 0 && appState.viewState !== 'dashboard') {
         appState.viewState = 'dashboard';
     }
 }
@@ -259,6 +886,8 @@ export function resetState() {
     appState.currentTransactionId = null;
     appState.isUploading = false;
     appState.viewState = 'landing';
+    appState.mobileTab = 'chat';
+    // We do NOT clear userId here usually, unless it's a hard reset
 }
 
 export async function fetchHistory(userId: string, baseUrl: string) {
@@ -302,107 +931,183 @@ export const load: LayoutServerLoad = async ({ locals }) => {
 <!-- src/routes/+layout.svelte -->
 <script lang="ts">
 	import '../app.css';
-    import { User, Sun, Moon, Trash2 } from 'lucide-svelte';
+    import { Sun, Moon, Utensils, History, MessageSquare, User, Trash2 } from 'lucide-svelte';
     import { onMount } from 'svelte';
-    import { resetState, appState } from '$lib/state.svelte';
+    import { i18nState, setLanguage } from '$lib/i18n.svelte';
+    import { appState, resetState, initAuth } from '$lib/state.svelte';
     import type { LayoutData } from './$types';
+    import ResetModal from '$lib/components/modals/ResetModal.svelte';
 
-    let { data }: { data: LayoutData } = $props();
+    let { data, children }: { data: LayoutData, children: any } = $props();
 
     let isDarkMode = $state(false);
     let isUserMenuOpen = $state(false);
+    let isResetting = $state(false);
+    let showResetModal = $state(false);
 
     onMount(() => {
+        // 1. Auth Init (LocalStorage)
+        initAuth();
+
+        // 2. Theme
         if (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) {
             isDarkMode = true;
             document.documentElement.classList.add('dark');
         }
+        
+        // 3. Language Detection (Browser Default)
+        const browserLang = navigator.language.split('-')[0];
+        if (browserLang === 'de') setLanguage('de');
+        else setLanguage('en');
     });
 
     function toggleDarkMode() {
         isDarkMode = !isDarkMode;
-        if (isDarkMode) {
-            document.documentElement.classList.add('dark');
+        if (isDarkMode) document.documentElement.classList.add('dark');
+        else document.documentElement.classList.remove('dark');
+    }
+
+    function toggleLanguage() {
+        setLanguage(i18nState.language === 'en' ? 'de' : 'en');
+    }
+
+    function handleProfileClick() {
+        if (window.innerWidth < 768) {
+            // FIX: If on Landing page (Mobile), force switch to Dashboard 
+            // so the Profile Panel (which is part of dashboard layout) becomes visible.
+            if (appState.viewState === 'landing') {
+                appState.viewState = 'dashboard';
+            }
+            appState.mobileTab = 'profile';
         } else {
-            document.documentElement.classList.remove('dark');
+            isUserMenuOpen = !isUserMenuOpen;
         }
     }
 
-    function toggleUserMenu() {
-        isUserMenuOpen = !isUserMenuOpen;
+    // Triggered by "Reset Data" button
+    function requestReset() {
+        isUserMenuOpen = false;
+        showResetModal = true;
     }
 
-    async function handleResetUser() {
-        const userId = data.userId || 'anon-fallback';
-        // Use backendEndpoint from server load
-        const API_BASE = data.backendEndpoint;
+    async function confirmReset() {
+        const userId = appState.userId;
+        const API_BASE = data.backendEndpoint; 
         
-        if (confirm("Are you sure you want to reset all your data? This cannot be undone.")) {
-            try {
-                await fetch(`${API_BASE}/api/user/${userId}`, { method: 'DELETE' });
-                resetState();
-                isUserMenuOpen = false;
-            } catch (e) {
-                console.error("Failed to reset user", e);
-            }
+        if (!userId) {
+            showResetModal = false;
+            return;
+        }
+
+        isResetting = true;
+        try {
+            await fetch(`${API_BASE}/api/user/${userId}`, { method: 'DELETE' });
+            
+            resetState();
+            localStorage.removeItem('snap_user_id');
+            
+            // Re-init immediately
+            initAuth();
+            
+            showResetModal = false;
+        } catch (e) {
+            console.error("Reset failed", e);
+        } finally {
+            isResetting = false;
         }
     }
 </script>
 
-<div class="h-screen w-full flex flex-col overflow-hidden bg-white dark:bg-[#212121] text-gray-900 dark:text-gray-100 transition-colors duration-200">
+{#if showResetModal}
+    <ResetModal 
+        onClose={() => showResetModal = false} 
+        onConfirm={confirmReset} 
+        isProcessing={isResetting} 
+    />
+{/if}
+
+<div class="h-screen w-full flex flex-col overflow-hidden bg-white dark:bg-[#212121] text-gray-900 dark:text-gray-100">
     <!-- HEADER -->
-    <header class="h-14 border-b border-gray-200 dark:border-gray-800 bg-white dark:bg-[#212121] flex items-center justify-between px-4 shrink-0 z-50 transition-colors duration-200">
-        <!-- Logo -->
-        <div class="flex items-center space-x-2">
-            <span class="font-bold text-lg tracking-tight">Snap-2-Track</span>
-        </div>
+    <header class="h-16 shrink-0 border-b border-gray-200 dark:border-gray-800 bg-white dark:bg-[#212121] z-50">
+        <div class="h-full max-w-[1440px] mx-auto px-4 md:px-8 flex items-center justify-between">
+            
+            <!-- LEFT: Logo -->
+            <div class="flex items-center space-x-3 text-gray-900 dark:text-white cursor-pointer" onclick={() => { appState.mobileTab = 'chat'; appState.viewState = 'landing'; }}>
+                <div class="bg-green-600 text-white p-1.5 rounded-lg shadow-sm">
+                    <Utensils size={20} strokeWidth={2.5} />
+                </div>
+                <span class="font-bold text-xl tracking-tight hidden md:block">Snap-2-Track</span>
+            </div>
 
-        <!-- Right Controls -->
-        <div class="flex items-center space-x-3 relative">
-            <button onclick={toggleDarkMode} class="p-2 rounded-full hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors text-gray-600 dark:text-gray-400">
-                {#if isDarkMode}
-                    <Sun size={20} />
-                {:else}
-                    <Moon size={20} />
+            <!-- RIGHT: Controls -->
+            <div class="flex items-center gap-2">
+                
+                <!-- Mobile Navigation Icons -->
+                {#if appState.viewState === 'dashboard'}
+                    <button 
+                        onclick={() => appState.mobileTab = 'history'}
+                        class={`md:hidden p-2 rounded-full ${appState.mobileTab === 'history' ? 'bg-gray-100 dark:bg-gray-800 text-blue-600 dark:text-blue-400' : 'text-gray-500'}`}
+                    >
+                        <History size={20} />
+                    </button>
+                    <button 
+                        onclick={() => appState.mobileTab = 'chat'}
+                        class={`md:hidden p-2 rounded-full ${appState.mobileTab === 'chat' ? 'bg-gray-100 dark:bg-gray-800 text-blue-600 dark:text-blue-400' : 'text-gray-500'}`}
+                    >
+                        <MessageSquare size={20} />
+                    </button>
+                    <div class="md:hidden h-5 w-[1px] bg-gray-200 dark:bg-gray-700 mx-1"></div>
                 {/if}
-            </button>
 
-            <!-- User Menu -->
-            <div class="relative">
+                <!-- Language -->
                 <button 
-                    onclick={toggleUserMenu}
-                    class="p-1 rounded-full hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors focus:outline-none"
+                    onclick={toggleLanguage}
+                    class="px-2.5 py-1 text-xs font-bold rounded-md bg-gray-100 dark:bg-gray-800 hover:bg-gray-200 dark:hover:bg-gray-700 uppercase tracking-wider"
                 >
-                    <div class="w-8 h-8 rounded-full bg-gray-200 dark:bg-gray-700 flex items-center justify-center text-gray-600 dark:text-gray-300">
-                        <User size={20} />
-                    </div>
+                    {i18nState.language}
                 </button>
 
-                {#if isUserMenuOpen}
-                    <div class="absolute right-0 top-12 w-48 bg-white dark:bg-[#2f2f2f] rounded-lg shadow-xl border border-gray-200 dark:border-gray-700 overflow-hidden z-[60] animate-in fade-in slide-in-from-top-2 duration-200">
-                        <div class="p-3 border-b border-gray-200 dark:border-gray-700">
-                            <p class="text-xs text-gray-500 dark:text-gray-400 font-medium uppercase">User Settings</p>
-                            <p class="text-xs text-gray-900 dark:text-white truncate font-mono mt-1" title={data.userId}>ID: {data.userId?.slice(0,8)}...</p>
+                <!-- Theme -->
+                <button onclick={toggleDarkMode} class="p-2 rounded-full hover:bg-gray-100 dark:hover:bg-gray-800 text-gray-600 dark:text-gray-400">
+                    {#if isDarkMode} <Sun size={20} /> {:else} <Moon size={20} /> {/if}
+                </button>
+
+                <!-- Profile -->
+                <div class="relative ml-1">
+                    <button 
+                        onclick={handleProfileClick}
+                        class={`p-1 rounded-full focus:outline-none ${appState.mobileTab === 'profile' ? 'ring-2 ring-blue-500 dark:ring-blue-400' : 'hover:bg-gray-100 dark:hover:bg-gray-800'}`}
+                    >
+                        <div class="w-9 h-9 rounded-full bg-gray-200 dark:bg-gray-700 flex items-center justify-center text-gray-600 dark:text-gray-300">
+                            <User size={20} />
                         </div>
-                        <button 
-                            onclick={handleResetUser}
-                            class="w-full text-left px-4 py-3 text-sm text-red-600 hover:bg-red-50 dark:hover:bg-red-900/20 flex items-center gap-2 transition-colors"
-                        >
-                            <Trash2 size={16} />
-                            Reset User
-                        </button>
-                    </div>
-                    
-                    <!-- Backdrop to close menu -->
-                    <div class="fixed inset-0 z-40" onclick={() => isUserMenuOpen = false}></div>
-                {/if}
+                    </button>
+
+                    <!-- Desktop Dropdown -->
+                    {#if isUserMenuOpen}
+                        <div class="hidden md:block absolute right-0 top-12 w-80 bg-white dark:bg-[#2f2f2f] rounded-xl shadow-xl border border-gray-200 dark:border-gray-700 overflow-hidden z-[60]">
+                            <div class="p-4 border-b border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-[#262626]">
+                                <p class="text-xs text-gray-500 dark:text-gray-400 font-bold uppercase tracking-wider">User Settings</p>
+                                <p class="text-xs text-gray-900 dark:text-white font-mono mt-1.5 break-all select-all">{appState.userId || 'Loading...'}</p>
+                            </div>
+                            <button 
+                                onclick={requestReset}
+                                class="w-full text-left px-4 py-3 text-sm text-red-600 hover:bg-red-50 dark:hover:bg-red-900/20 flex items-center gap-2"
+                            >
+                                <Trash2 size={16} />
+                                Reset Data
+                            </button>
+                        </div>
+                        <div class="hidden md:block fixed inset-0 z-40" onclick={() => isUserMenuOpen = false}></div>
+                    {/if}
+                </div>
             </div>
         </div>
     </header>
 
     <!-- CONTENT -->
-    <main class="flex-1 flex overflow-hidden relative">
-        <slot />
+    <main class="flex-1 flex overflow-hidden relative w-full max-w-[1440px] mx-auto px-4 md:px-8">
+        {@render children()}
     </main>
 </div>
 [FILE END] path=src/routes/+layout.svelte
@@ -411,110 +1116,71 @@ export const load: LayoutServerLoad = async ({ locals }) => {
 
 <!-- src/routes/+page.svelte -->
 <script lang="ts">
-    import { appState, addMessage, setTransactionId, setUploading, fetchHistory, fetchChat } from '$lib/state.svelte';
-    import type { Message } from '$lib/state.svelte';
+    import { appState, addMessage, setTransactionId, setUploading, fetchHistory, fetchChat, resetState, initAuth } from '$lib/state.svelte';
+    import { t } from '$lib/i18n.svelte';
     import type { PageData } from './$types';
     import { onMount } from 'svelte';
-    import { Upload, ArrowUp, Loader2, Utensils, User, Trash2, AlertTriangle, Pencil } from 'lucide-svelte';
+    import { Loader2 } from 'lucide-svelte';
     
+    // Components
+    import DeleteModal from '$lib/components/modals/DeleteModal.svelte';
+    import EditModal from '$lib/components/modals/EditModal.svelte';
+    import ResetModal from '$lib/components/modals/ResetModal.svelte';
+    import LandingView from '$lib/components/landing/LandingView.svelte';
+    import HistoryPanel from '$lib/components/dashboard/HistoryPanel.svelte';
+    import ChatPanel from '$lib/components/dashboard/ChatPanel.svelte';
+    import ProfilePanel from '$lib/components/dashboard/ProfilePanel.svelte';
+
     let { data }: { data: PageData } = $props();
-    
-    let inputFiles: FileList | null = $state(null);
-    let inputText = $state('');
-    let chatContainer: HTMLDivElement;
-    let previewUrl = $state<string | null>(null);
     
     // Modal States
     let mealToDelete = $state<string | null>(null);
-    let mealToEdit = $state<any | null>(null); // Object containing current values
+    let mealToEdit = $state<any | null>(null); 
+    let showResetModal = $state(false);
     let isProcessing = $state(false);
     
     const API_BASE = data.backendEndpoint;
 
-    onMount(() => {
-        const uid = data.userId || 'anon-fallback';
-        Promise.all([
+    onMount(async () => {
+        let attempts = 0;
+        while (!appState.userId && attempts < 10) {
+            await new Promise(r => setTimeout(r, 50));
+            attempts++;
+        }
+
+        const uid = appState.userId;
+        if (!uid) return;
+        
+        await Promise.all([
             fetchHistory(uid, API_BASE),
             fetchChat(uid, API_BASE)
         ]);
-    });
 
-    $effect(() => {
-        if (appState.messages.length && chatContainer) {
-            setTimeout(() => {
-                chatContainer.scrollTop = chatContainer.scrollHeight;
-            }, 100);
+        if (appState.history.length > 0 || appState.messages.length > 0) {
+            appState.viewState = 'dashboard';
+        } else {
+            appState.viewState = 'landing';
+        }
+        
+        if (appState.viewState === 'dashboard') {
+            appState.mobileTab = 'chat';
         }
     });
 
-    $effect(() => {
-        if (inputFiles && inputFiles.length > 0) {
-            previewUrl = URL.createObjectURL(inputFiles[0]);
-        }
-    });
-
-    function groupMessages(messages: Message[]) {
-        const groups: { label?: string; msgs: Message[] }[] = [];
-        if (!messages.length) return groups;
-
-        let currentGroup: { label?: string; msgs: Message[] } = { 
-            label: messages[0].mealLabel, 
-            msgs: [messages[0]] 
-        };
-
-        for (let i = 1; i < messages.length; i++) {
-            const m = messages[i];
-            if (m.mealLabel === currentGroup.label) {
-                currentGroup.msgs.push(m);
-            } else {
-                groups.push(currentGroup);
-                currentGroup = { label: m.mealLabel, msgs: [m] };
-            }
-        }
-        groups.push(currentGroup);
-        return groups;
-    }
-
-    function clearImage() {
-        inputFiles = null;
-        previewUrl = null;
-    }
-
-    function handleImageError(e: Event) {
-        const target = e.target as HTMLImageElement;
-        if (target.style.display === 'none') return;
-        target.style.outline = "2px solid red";
-    }
-
-    function resolveImageUrl(url: string | undefined) {
-        if (!url) return undefined;
-        if (url.startsWith('blob:')) return url;
-        let fullUrl = url;
-        if (url.startsWith('/')) {
-            const base = API_BASE.replace(/\/$/, '');
-            fullUrl = `${base}${url}`;
-        }
-        return `${fullUrl}?t=${Date.now()}`;
-    }
-
-    function getMacroPercent(day: any, macroKey: string) {
-        const total = day.totals.protein + day.totals.carbs + day.totals.fat + day.totals.fiber;
-        if (total === 0) return 0;
-        return (day.totals[macroKey] / total) * 100;
-    }
-
-    async function handleSubmit() {
-        if ((!inputText.trim() && !inputFiles) || appState.isUploading) return;
+    async function handleSendMessage(text: string, fileList: FileList | null) {
+        if (appState.isUploading || !appState.userId) return;
 
         appState.viewState = 'dashboard';
+        appState.mobileTab = 'chat';
+        
         const userMsgId = crypto.randomUUID();
-        const chatImageUrl = previewUrl; 
+        const chatImageUrl = (fileList && fileList.length > 0) ? URL.createObjectURL(fileList[0]) : undefined;
 
         addMessage({
             id: userMsgId,
             sender: 'user',
-            text: inputText,
-            imageUrl: chatImageUrl ?? undefined,
+            text: text,
+            imageUrl: chatImageUrl,
             timestamp: new Date(),
             mealLabel: appState.currentTransactionId ?? undefined
         });
@@ -522,12 +1188,9 @@ export const load: LayoutServerLoad = async ({ locals }) => {
         setUploading(true);
         
         const payload = new FormData();
-        payload.append('user_id', data.userId || 'anon-fallback');
-        if (inputText) payload.append('text', inputText);
-        if (inputFiles && inputFiles.length > 0) payload.append('image', inputFiles[0]);
-
-        inputText = '';
-        clearImage(); 
+        payload.append('user_id', appState.userId);
+        if (text) payload.append('text', text);
+        if (fileList && fileList.length > 0) payload.append('image', fileList[0]);
 
         try {
             const response = await fetch(`${API_BASE}/api/chat`, { method: 'POST', body: payload });
@@ -544,8 +1207,8 @@ export const load: LayoutServerLoad = async ({ locals }) => {
             });
 
             await Promise.all([
-                fetchChat(data.userId || 'anon-fallback', API_BASE),
-                fetchHistory(data.userId || 'anon-fallback', API_BASE)
+                fetchChat(appState.userId, API_BASE),
+                fetchHistory(appState.userId, API_BASE)
             ]);
 
         } catch (error) {
@@ -556,33 +1219,68 @@ export const load: LayoutServerLoad = async ({ locals }) => {
         }
     }
 
-    // --- Deletion Logic ---
-    async function confirmDelete() {
-        if (!mealToDelete) return;
+    async function handleExample(imageName: string) {
+        try {
+            setUploading(true);
+            const response = await fetch(`/${imageName}`);
+            const blob = await response.blob();
+            const file = new File([blob], imageName, { type: blob.type });
+            const dt = new DataTransfer();
+            dt.items.add(file);
+            setUploading(false);
+            handleSendMessage("", dt.files);
+        } catch(e) {
+            console.error(e);
+            setUploading(false);
+        }
+    }
+
+    // Triggered by Mobile Profile Panel
+    function requestReset() {
+        showResetModal = true;
+    }
+
+    async function confirmReset() {
+        const userId = appState.userId;
+        if (!userId) {
+            showResetModal = false;
+            return;
+        }
+        
         isProcessing = true;
         try {
-            const res = await fetch(`${API_BASE}/api/meal/${mealToDelete}`, { method: 'DELETE' });
-            if (!res.ok) throw new Error("Delete failed");
-            await Promise.all([
-                fetchHistory(data.userId || 'anon-fallback', API_BASE),
-                fetchChat(data.userId || 'anon-fallback', API_BASE)
-            ]);
-            mealToDelete = null;
-        } catch (e) {
-            console.error("Failed to delete meal", e);
+            await fetch(`${API_BASE}/api/user/${userId}`, { method: 'DELETE' });
+            resetState();
+            localStorage.removeItem('snap_user_id');
+            initAuth();
+            showResetModal = false;
+        } catch (e) { 
+            console.error(e); 
         } finally {
             isProcessing = false;
         }
     }
 
-    // --- Edit Logic ---
+    async function confirmDelete() {
+        if (!mealToDelete || !appState.userId) return;
+        isProcessing = true;
+        try {
+            const res = await fetch(`${API_BASE}/api/meal/${mealToDelete}`, { method: 'DELETE' });
+            if (!res.ok) throw new Error("Delete failed");
+            await Promise.all([
+                fetchHistory(appState.userId, API_BASE),
+                fetchChat(appState.userId, API_BASE)
+            ]);
+            mealToDelete = null;
+        } catch (e) { console.error(e); } 
+        finally { isProcessing = false; }
+    }
+
     function requestEdit(meal: any) {
-        // Deep copy to avoid mutating state directly before save
         mealToEdit = {
             id: meal.id,
             name: meal.name,
             calories: meal.calories,
-            // Assuming the backend returns these in the meal object now
             protein: meal.macros?.protein || 0,
             carbs: meal.macros?.carbs || 0,
             fat: meal.macros?.fat || 0,
@@ -590,296 +1288,92 @@ export const load: LayoutServerLoad = async ({ locals }) => {
         };
     }
 
-    async function confirmEdit() {
-        if (!mealToEdit) return;
+    async function confirmEdit(updatedMeal: any) {
+        if (!appState.userId) return;
         isProcessing = true;
-        
         const payload = {
-            calories_kcal: parseInt(mealToEdit.calories),
-            protein_g: parseInt(mealToEdit.protein),
-            carbs_g: parseInt(mealToEdit.carbs),
-            fat_g: parseInt(mealToEdit.fat),
-            fiber_g: parseInt(mealToEdit.fiber)
+            calories_kcal: parseInt(updatedMeal.calories),
+            protein_g: parseInt(updatedMeal.protein),
+            carbs_g: parseInt(updatedMeal.carbs),
+            fat_g: parseInt(updatedMeal.fat),
+            fiber_g: parseInt(updatedMeal.fiber)
         };
-
         try {
-            const res = await fetch(`${API_BASE}/api/meal/${mealToEdit.id}`, { 
+            const res = await fetch(`${API_BASE}/api/meal/${updatedMeal.id}`, { 
                 method: 'PUT',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify(payload)
             });
             if (!res.ok) throw new Error("Update failed");
-            
-            await fetchHistory(data.userId || 'anon-fallback', API_BASE);
+            await fetchHistory(appState.userId, API_BASE);
             mealToEdit = null;
-        } catch (e) {
-            console.error("Failed to update meal", e);
-        } finally {
-            isProcessing = false;
-        }
-    }
-
-    function handleKeyDown(e: KeyboardEvent) {
-        if (e.key === 'Enter' && !e.shiftKey) {
-            e.preventDefault();
-            handleSubmit();
-        }
-    }
-
-    function useExample(text: string) {
-        inputText = text;
-        setTimeout(() => { document.querySelector('input[type="text"]')?.focus(); }, 10);
+        } catch (e) { console.error(e); } 
+        finally { isProcessing = false; }
     }
 </script>
 
-<!-- DELETE MODAL -->
+<!-- MODALS -->
 {#if mealToDelete}
-    <div class="fixed inset-0 z-[100] flex items-center justify-center p-4 animate-in fade-in duration-200">
-        <div class="absolute inset-0 bg-black/60 backdrop-blur-sm" onclick={() => mealToDelete = null}></div>
-        <div class="relative bg-white dark:bg-[#1e1e1e] rounded-2xl shadow-2xl max-w-sm w-full overflow-hidden border border-gray-200 dark:border-gray-700 flex flex-col scale-100 animate-in zoom-in-95 duration-200">
-            <div class="p-6 flex flex-col items-center text-center gap-4">
-                <div class="w-12 h-12 rounded-full bg-red-100 dark:bg-red-900/30 flex items-center justify-center text-red-600 dark:text-red-500"><AlertTriangle size={24} /></div>
-                <div>
-                    <h3 class="text-lg font-bold text-gray-900 dark:text-white">Delete this meal?</h3>
-                    <p class="text-sm text-gray-500 dark:text-gray-400 mt-2">This will permanently remove the meal entry and chat history.</p>
-                </div>
-            </div>
-            <div class="flex border-t border-gray-100 dark:border-gray-700 bg-gray-50 dark:bg-[#252525]">
-                <button onclick={() => mealToDelete = null} class="flex-1 px-4 py-4 text-sm font-medium text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-[#2f2f2f] transition-colors" disabled={isProcessing}>Cancel</button>
-                <div class="w-[1px] bg-gray-100 dark:bg-gray-700"></div>
-                <button onclick={confirmDelete} class="flex-1 px-4 py-4 text-sm font-bold text-red-600 hover:bg-red-50 dark:hover:bg-red-900/20 transition-colors flex justify-center items-center gap-2" disabled={isProcessing}>
-                    {#if isProcessing} <Loader2 size={16} class="animate-spin" /> {/if} Delete
-                </button>
-            </div>
-        </div>
-    </div>
+    <DeleteModal 
+        onClose={() => mealToDelete = null} 
+        onConfirm={confirmDelete} 
+        isProcessing={isProcessing} 
+    />
 {/if}
 
-<!-- EDIT MODAL -->
 {#if mealToEdit}
-    <div class="fixed inset-0 z-[100] flex items-center justify-center p-4 animate-in fade-in duration-200">
-        <div class="absolute inset-0 bg-black/60 backdrop-blur-sm" onclick={() => mealToEdit = null}></div>
-        <div class="relative bg-white dark:bg-[#1e1e1e] rounded-2xl shadow-2xl max-w-sm w-full overflow-hidden border border-gray-200 dark:border-gray-700 flex flex-col scale-100 animate-in zoom-in-95 duration-200">
-            <div class="p-6">
-                <h3 class="text-lg font-bold text-gray-900 dark:text-white mb-4">Edit Nutrition</h3>
-                <div class="space-y-3">
-                    <div>
-                        <label class="text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wide">Calories (kcal)</label>
-                        <input type="number" bind:value={mealToEdit.calories} class="w-full bg-gray-50 dark:bg-[#252525] border border-gray-200 dark:border-gray-600 rounded-lg p-2 text-sm font-mono text-gray-900 dark:text-white focus:ring-2 focus:ring-blue-500 outline-none" />
-                    </div>
-                    <div class="grid grid-cols-2 gap-3">
-                        <div>
-                            <label class="text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wide">Protein (g)</label>
-                            <input type="number" bind:value={mealToEdit.protein} class="w-full bg-gray-50 dark:bg-[#252525] border border-gray-200 dark:border-gray-600 rounded-lg p-2 text-sm font-mono text-gray-900 dark:text-white focus:ring-2 focus:ring-blue-500 outline-none" />
-                        </div>
-                        <div>
-                            <label class="text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wide">Carbs (g)</label>
-                            <input type="number" bind:value={mealToEdit.carbs} class="w-full bg-gray-50 dark:bg-[#252525] border border-gray-200 dark:border-gray-600 rounded-lg p-2 text-sm font-mono text-gray-900 dark:text-white focus:ring-2 focus:ring-blue-500 outline-none" />
-                        </div>
-                        <div>
-                            <label class="text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wide">Fat (g)</label>
-                            <input type="number" bind:value={mealToEdit.fat} class="w-full bg-gray-50 dark:bg-[#252525] border border-gray-200 dark:border-gray-600 rounded-lg p-2 text-sm font-mono text-gray-900 dark:text-white focus:ring-2 focus:ring-blue-500 outline-none" />
-                        </div>
-                        <div>
-                            <label class="text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wide">Fiber (g)</label>
-                            <input type="number" bind:value={mealToEdit.fiber} class="w-full bg-gray-50 dark:bg-[#252525] border border-gray-200 dark:border-gray-600 rounded-lg p-2 text-sm font-mono text-gray-900 dark:text-white focus:ring-2 focus:ring-blue-500 outline-none" />
-                        </div>
-                    </div>
-                </div>
-            </div>
-            <div class="flex border-t border-gray-100 dark:border-gray-700 bg-gray-50 dark:bg-[#252525]">
-                <button onclick={() => mealToEdit = null} class="flex-1 px-4 py-4 text-sm font-medium text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-[#2f2f2f] transition-colors" disabled={isProcessing}>Cancel</button>
-                <div class="w-[1px] bg-gray-100 dark:bg-gray-700"></div>
-                <button onclick={confirmEdit} class="flex-1 px-4 py-4 text-sm font-bold text-blue-600 hover:bg-blue-50 dark:hover:bg-blue-900/20 transition-colors flex justify-center items-center gap-2" disabled={isProcessing}>
-                    {#if isProcessing} <Loader2 size={16} class="animate-spin" /> {/if} Save
-                </button>
-            </div>
-        </div>
-    </div>
+    <EditModal 
+        meal={mealToEdit} 
+        onClose={() => mealToEdit = null} 
+        onSave={confirmEdit} 
+        isProcessing={isProcessing} 
+    />
 {/if}
 
-{#if appState.viewState === 'landing'}
-    <!-- STATE 1: LANDING -->
-    <div class="w-full h-full flex flex-col items-center justify-center p-6 bg-white dark:bg-[#212121]">
-        <div class="max-w-2xl w-full text-center space-y-10 animate-in fade-in zoom-in duration-300">
-            <h1 class="text-4xl font-semibold tracking-tight text-gray-900 dark:text-white">Nutrition Tracking Without Tracking</h1>
-            <div class="relative w-full max-w-xl mx-auto">
-                <div class="bg-gray-50 dark:bg-[#2f2f2f] rounded-3xl shadow-sm border border-gray-200 dark:border-gray-700 p-2 flex flex-col gap-2 focus-within:ring-2 focus-within:ring-blue-500/20 transition-all">
-                    {#if previewUrl}
-                        <div class="relative w-full h-32 bg-gray-100 dark:bg-black/20 rounded-xl overflow-hidden mb-2">
-                            <img src={previewUrl} alt="Preview" class="w-full h-full object-contain" />
-                            <button onclick={clearImage} class="absolute top-2 right-2 bg-black/50 text-white p-1 rounded-full hover:bg-red-500 transition"><Loader2 class="w-4 h-4" /></button>
-                        </div>
-                    {/if}
-                    <div class="flex items-center pl-2 pr-2">
-                        <label class="cursor-pointer text-gray-400 hover:text-gray-600 dark:hover:text-gray-200 p-2 rounded-full hover:bg-gray-200 dark:hover:bg-gray-700 transition">
-                            <input type="file" accept="image/*" class="hidden" bind:files={inputFiles} />
-                            <Upload size={20} />
-                        </label>
-                        <input type="text" bind:value={inputText} onkeydown={handleKeyDown} placeholder="Message Snap-2-Track..." class="flex-1 bg-transparent border-none outline-none text-base text-gray-900 dark:text-white placeholder-gray-500 h-10 mx-2"/>
-                        <button onclick={handleSubmit} disabled={!inputText && !previewUrl} class="bg-gray-900 dark:bg-white text-white dark:text-black p-2 rounded-full hover:opacity-90 disabled:opacity-30 transition-all"><ArrowUp size={20} /></button>
-                    </div>
-                </div>
-            </div>
-            <div class="flex flex-wrap justify-center gap-3">
-                <button onclick={() => useExample("Breakfast: 2 eggs, avocado toast")} class="px-4 py-2 text-sm bg-gray-100 dark:bg-[#2f2f2f] rounded-full text-gray-600 dark:text-gray-300 hover:bg-gray-200 dark:hover:bg-gray-600 transition">🍳 2 eggs, avocado toast</button>
-                <button onclick={() => useExample("I had a cheeseburger and fries")} class="px-4 py-2 text-sm bg-gray-100 dark:bg-[#2f2f2f] rounded-full text-gray-600 dark:text-gray-300 hover:bg-gray-200 dark:hover:bg-gray-600 transition">🍔 Cheeseburger & fries</button>
-            </div>
-        </div>
+{#if showResetModal}
+    <ResetModal 
+        onClose={() => showResetModal = false} 
+        onConfirm={confirmReset} 
+        isProcessing={isProcessing} 
+    />
+{/if}
+
+<!-- MAIN VIEW LOGIC -->
+{#if appState.viewState === 'initializing'}
+    <div class="w-full h-full flex flex-col items-center justify-center bg-white dark:bg-[#212121]">
+        <Loader2 class="w-10 h-10 text-gray-300 dark:text-gray-600 animate-spin" />
     </div>
+
+{:else if appState.viewState === 'landing'}
+    <LandingView onSend={handleSendMessage} />
+
 {:else}
-    <!-- STATE 2: DASHBOARD -->
-    <div class="flex w-full h-full bg-white dark:bg-[#212121]">
-        <!-- COL 1: HISTORY -->
-        <aside class="hidden md:flex flex-col w-[320px] bg-gray-50 dark:bg-[#171717] overflow-y-auto border-r border-gray-200 dark:border-gray-800 transition-colors duration-200">
-            <div class="p-4 sticky top-0 bg-gray-50 dark:bg-[#171717] z-10 flex justify-between items-center transition-colors duration-200">
-                <h2 class="text-xs font-semibold text-gray-500 uppercase tracking-wider">History</h2>
-            </div>
-            <div class="px-4 pb-4 space-y-8">
-                {#if appState.history.length === 0}
-                    <div class="text-center py-10 text-gray-400 text-sm">No history yet</div>
-                {/if}
-                {#each appState.history as day}
-                    <div class="space-y-3">
-                        <div>
-                            <div class="flex justify-between items-end text-sm text-gray-900 dark:text-gray-200 font-semibold">
-                                <span>{day.date}</span>
-                                <span class="font-mono text-xs text-green-600 dark:text-green-400">{day.totals.calories} kcal</span>
-                            </div>
-                            {#if day.totals.calories > 0}
-                                <div class="flex h-2 w-full bg-gray-200 dark:bg-gray-800 rounded-full overflow-hidden mt-2">
-                                    <div class="bg-blue-500" style={`width: ${getMacroPercent(day, 'protein')}%`}></div>
-                                    <div class="bg-yellow-500" style={`width: ${getMacroPercent(day, 'carbs')}%`}></div>
-                                    <div class="bg-red-500" style={`width: ${getMacroPercent(day, 'fat')}%`}></div>
-                                    <div class="bg-emerald-500" style={`width: ${getMacroPercent(day, 'fiber')}%`}></div>
-                                </div>
-                                <div class="flex justify-between text-[10px] text-gray-400 mt-1">
-                                    <span>P: {day.totals.protein}g</span>
-                                    <span>C: {day.totals.carbs}g</span>
-                                    <span>F: {day.totals.fat}g</span>
-                                    <span class="text-emerald-500">Fib: {day.totals.fiber || 0}g</span>
-                                </div>
-                            {/if}
-                        </div>
-                        <div class="space-y-3">
-                            {#each day.meals as meal}
-                                <div class="group relative flex flex-col p-3 rounded-xl bg-gray-100 dark:bg-[#262626] border border-transparent hover:border-gray-300 dark:hover:border-gray-600 transition cursor-default">
-                                    <div class="flex justify-between items-start mb-1">
-                                        <div>
-                                            <h4 class="text-sm font-semibold text-gray-900 dark:text-white line-clamp-1" title={meal.name}>{meal.name}</h4>
-                                            {#if meal.friendly_id}
-                                                <span class="inline-block bg-pink-200 dark:bg-pink-900 text-pink-800 dark:text-pink-200 text-[10px] px-1.5 py-0.5 rounded font-medium mt-0.5 uppercase tracking-wide">
-                                                    {meal.friendly_id}
-                                                </span>
-                                            {/if}
-                                            {#if meal.edited}
-                                                <span class="text-[9px] text-gray-400 uppercase tracking-widest ml-1">Edited</span>
-                                            {/if}
-                                        </div>
-                                        <div class="flex gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
-                                            <button onclick={() => requestEdit(meal)} class="text-gray-400 hover:text-blue-500 p-1" title="Edit Meal"><Pencil size={14} /></button>
-                                            <button onclick={() => mealToDelete = meal.id} class="text-gray-400 hover:text-red-500 p-1" title="Delete Meal"><Trash2 size={14} /></button>
-                                        </div>
-                                    </div>
-                                    <div class="text-xs text-gray-500 dark:text-gray-400">
-                                        {meal.time} • <span class="font-mono text-green-600 dark:text-green-400">{meal.calories} kcal</span>
-                                    </div>
-                                </div>
-                            {/each}
-                        </div>
-                    </div>
-                {/each}
-            </div>
-        </aside>
+    <!-- DASHBOARD LAYOUT -->
+    <div class="w-full h-full bg-white dark:bg-[#212121] overflow-hidden">
+        <div class="flex w-full h-full max-w-[1920px] mx-auto md:p-6 gap-6 relative">
+            
+            <HistoryPanel 
+                history={appState.history} 
+                mobileActive={appState.mobileTab === 'history'}
+                onEdit={requestEdit}
+                onDelete={(id) => mealToDelete = id}
+            />
 
-        <!-- COL 2: MAIN CHAT WITH SIDE BRACKET LAYOUT -->
-        <section class="flex-1 flex flex-col relative bg-white dark:bg-[#212121] transition-colors duration-200">
-            <div bind:this={chatContainer} class="flex-1 overflow-y-auto w-full max-w-4xl mx-auto p-6 space-y-8 pb-40">
-                
-                {#each groupMessages(appState.messages) as group}
-                    <div class="flex w-full gap-4 relative">
-                        <div class="w-28 flex-shrink-0 flex flex-col items-end pt-2">
-                            {#if group.label}
-                                <div class="bg-gray-300 dark:bg-gray-600 w-[2px] flex-1 relative rounded-full mr-2"> 
-                                    <div class="absolute top-0 right-3 mr-1 whitespace-nowrap">
-                                        <span class="bg-pink-200 dark:bg-pink-900 text-pink-800 dark:text-pink-200 text-[10px] font-bold px-2 py-1 rounded shadow-sm uppercase tracking-wider">
-                                            {group.label}
-                                        </span>
-                                    </div>
-                                    <div class="absolute top-0 left-0 w-3 h-[2px] bg-gray-300 dark:bg-gray-600 rounded-r-full"></div>
-                                    <div class="absolute bottom-0 left-0 w-3 h-[2px] bg-gray-300 dark:bg-gray-600 rounded-r-full"></div>
-                                </div>
-                            {/if}
-                        </div>
+            <ChatPanel 
+                messages={appState.messages}
+                isUploading={appState.isUploading}
+                mobileActive={appState.mobileTab === 'chat'}
+                onSend={handleSendMessage}
+                backendEndpoint={API_BASE}
+            />
 
-                        <div class="flex-1 flex flex-col gap-6 py-1">
-                            {#each group.msgs as msg (msg.id)}
-                                <div class="flex w-full flex-col gap-2 animate-in fade-in slide-in-from-right-4 duration-300">
-                                    <div class="flex items-center gap-3">
-                                        <div class={`w-8 h-8 rounded-lg flex items-center justify-center shadow-sm ${msg.sender === 'user' ? 'bg-gray-100 dark:bg-gray-700' : 'bg-green-600'}`}>
-                                            {#if msg.sender === 'user'} <User size={16} class="text-gray-600 dark:text-gray-300"/> {:else} <Utensils size={16} class="text-white"/> {/if}
-                                        </div>
-                                        <span class="font-bold text-sm text-gray-900 dark:text-gray-100">{msg.sender === 'user' ? 'You' : 'Snap-2-Track'}</span>
-                                    </div>
-                                    <div class="pl-11 text-[15px] text-gray-800 dark:text-gray-300 leading-relaxed whitespace-pre-wrap">
-                                        {#if msg.imageUrl}
-                                            <img 
-                                                src={resolveImageUrl(msg.imageUrl)} 
-                                                alt="Uploaded" 
-                                                onerror={handleImageError} 
-                                                class="max-w-md rounded-xl mb-4 border border-gray-200 dark:border-gray-700 shadow-md block bg-gray-100 dark:bg-gray-800 min-h-[200px]" 
-                                            />
-                                        {/if}
-                                        {msg.text?.trim()}
-                                    </div>
-                                </div>
-                            {/each}
-                        </div>
-                    </div>
-                {/each}
+            <ProfilePanel 
+                userId={appState.userId || 'anon'}
+                mobileActive={appState.mobileTab === 'profile'}
+                onReset={requestReset}
+            />
 
-                {#if appState.isUploading}
-                    <div class="pl-[8.5rem] flex gap-1.5 pt-2">
-                        <div class="w-2.5 h-2.5 bg-gray-400 rounded-full animate-wave" style="animation-delay: 0s"></div>
-                        <div class="w-2.5 h-2.5 bg-gray-400 rounded-full animate-wave" style="animation-delay: 0.15s"></div>
-                        <div class="w-2.5 h-2.5 bg-gray-400 rounded-full animate-wave" style="animation-delay: 0.3s"></div>
-                    </div>
-                {/if}
-            </div>
-
-            <div class="absolute bottom-0 left-0 w-full bg-gradient-to-t from-white via-white to-transparent dark:from-[#212121] dark:via-[#212121] pt-10 pb-6 px-4 transition-colors duration-200">
-                <div class="max-w-3xl mx-auto">
-                    <div class="bg-gray-50 dark:bg-[#2f2f2f] rounded-[26px] shadow-sm border border-gray-200 dark:border-gray-700 p-2 flex flex-col gap-2 focus-within:ring-2 focus-within:ring-blue-500/20 transition-all">
-                        {#if previewUrl}
-                            <div class="relative w-16 h-16 bg-gray-100 dark:bg-black/20 rounded-xl overflow-hidden ml-2 mt-2">
-                                <img src={previewUrl} alt="Preview" class="w-full h-full object-cover" />
-                                <button onclick={clearImage} class="absolute top-0 right-0 bg-black/50 text-white p-0.5 rounded-bl hover:bg-red-500"><Loader2 class="w-3 h-3" /></button>
-                            </div>
-                        {/if}
-                        <div class="flex items-center pl-2 pr-2">
-                            <label class="cursor-pointer text-gray-400 hover:text-gray-600 dark:hover:text-gray-200 p-2 rounded-full hover:bg-gray-200 dark:hover:bg-gray-700 transition">
-                                <input type="file" accept="image/*" class="hidden" bind:files={inputFiles} />
-                                <Upload size={20} />
-                            </label>
-                            <input type="text" bind:value={inputText} onkeydown={handleKeyDown} placeholder="Message Snap-2-Track..." class="flex-1 bg-transparent border-none outline-none text-base text-gray-900 dark:text-white placeholder-gray-500 h-10 mx-2"/>
-                            <button onclick={handleSubmit} disabled={!inputText && !previewUrl} class="bg-gray-900 dark:bg-white text-white dark:text-black p-2 rounded-full hover:opacity-90 disabled:opacity-30 transition-all"><ArrowUp size={20} /></button>
-                        </div>
-                    </div>
-                    <div class="text-center mt-2 text-xs text-gray-400 dark:text-gray-500">Snap-2-Track can make mistakes. Check important info.</div>
-                </div>
-            </div>
-        </section>
-
-        <!-- Right Sidebar -->
-        <aside class="hidden xl:flex flex-col w-[260px] p-4 space-y-4 bg-white dark:bg-[#212121] transition-colors duration-200">
-             <div class="p-4 border border-gray-200 dark:border-gray-700 rounded-xl bg-gray-50 dark:bg-[#171717]">
-                <h3 class="text-sm font-semibold mb-3 text-gray-900 dark:text-gray-100">Try these examples</h3>
-                <div class="space-y-2">
-                    <button onclick={() => useExample("I had a greek yogurt with honey")} class="text-left text-sm text-gray-600 dark:text-gray-400 hover:text-blue-500 dark:hover:text-blue-400 block w-full truncate">"I had a greek yogurt..."</button>
-                    <button onclick={() => useExample("Bowl of ramen with extra egg")} class="text-left text-sm text-gray-600 dark:text-gray-400 hover:text-blue-500 dark:hover:text-blue-400 block w-full truncate">"Bowl of ramen with..."</button>
-                </div>
-             </div>
-        </aside>
+        </div>
     </div>
 {/if}
 [FILE END] path=src/routes/+page.svelte
@@ -895,17 +1389,14 @@ Disallow:
 [FILE START] path=svelte.config.js lang=javascript
 
 // svelte.config.js
-import adapter from '@sveltejs/adapter-node';
+import adapter from '@sveltejs/adapter-node'; // <--- Must be adapter-node
 import { vitePreprocess } from '@sveltejs/vite-plugin-svelte';
 
 /** @type {import('@sveltejs/kit').Config} */
 const config = {
-	// Consult https://svelte.dev/docs/kit/integrations
-	// for more information about preprocessors
 	preprocess: vitePreprocess(),
 
 	kit: {
-		// adapter-auto only works on some platforms, so we use adapter-node for Unraid/Docker
 		adapter: adapter()
 	}
 };

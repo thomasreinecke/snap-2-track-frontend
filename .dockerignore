@@ -1,0 +1,8 @@
+# .dockerignore
+node_modules
+.svelte-kit
+.git
+.env
+build
+coverage
+.DS_Store

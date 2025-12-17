@@ -1,0 +1,43 @@
+# .github/workflows/deploy.yml
+name: Deploy Snap-2-Track to Unraid
+
+on:
+  push:
+    branches:
+      - main
+
+jobs:
+  deploy:
+    runs-on: [self-hosted, unraid, snap2track]
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Log runner identity
+        run: |
+          echo "Running on: $HOSTNAME"
+          uname -a
+
+      - name: Build Docker image
+        run: docker build -t snap-frontend .
+
+      - name: Stop existing container (if running)
+        run: |
+          docker stop snap-frontend || true
+          docker rm snap-frontend || true
+
+      - name: Run new container
+        run: |
+          docker run -d \
+            --name snap-frontend \
+            --restart unless-stopped \
+            --network caddy \
+            -e ORIGIN="https://snap2track.duckdns.org" \
+            -e BACKEND_ENDPOINT="${{ secrets.BACKEND_ENDPOINT }}" \
+            -e API_KEY="${{ secrets.API_KEY }}" \
+            -e BODY_SIZE_LIMIT=10M \
+            -l "caddy=snap2track.duckdns.org" \
+            -l "caddy.reverse_proxy={{upstreams 3000}}" \
+            -l "caddy.tls=${{ secrets.EMAIL }}" \
+            snap-frontend
