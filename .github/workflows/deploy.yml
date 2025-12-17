@@ -8,7 +8,7 @@ on:
 
 jobs:
   deploy:
-    runs-on: [self-hosted, unraid, snap2track]
+    runs-on: [self-hosted, unraid, snap2track.duckdns.org]
 
     steps:
       - name: Checkout repository
@@ -20,17 +20,17 @@ jobs:
           uname -a
 
       - name: Build Docker image
-        run: docker build -t snap-frontend .
+        run: docker build -t snap-2-track-frontend .
 
       - name: Stop existing container (if running)
         run: |
-          docker stop snap-frontend || true
-          docker rm snap-frontend || true
+          docker stop snap-2-track-frontend || true
+          docker rm snap-2-track-frontend || true
 
       - name: Run new container
         run: |
           docker run -d \
-            --name snap-frontend \
+            --name snap-2-track-frontend \
             --restart unless-stopped \
             --network caddy \
             -e ORIGIN="https://snap2track.duckdns.org" \
@@ -40,4 +40,4 @@ jobs:
             -l "caddy=snap2track.duckdns.org" \
             -l "caddy.reverse_proxy={{upstreams 3000}}" \
             -l "caddy.tls=${{ secrets.EMAIL }}" \
-            snap-frontend
+            snap-2-track-frontend
